@@ -100,7 +100,7 @@ Ye_out  = 0.0453 # n_electron - n_positron / n_barions
 #Thermodynamic quantities inside the shadowing sphere
 rho_abs = 1.1e11 # g/ccm
 T_abs   = 0.0566631 # MeV
-Ye_abs  = 0.035 # n_electron - n_positron / n_barions
+Ye_abs  = 0.0453 # n_electron - n_positron / n_barions
 
 #Create arrays rho, T and Ye to store the thermodynamic quantities.
 #A cell is inside the sphere when its center is within R of the sphere center.
