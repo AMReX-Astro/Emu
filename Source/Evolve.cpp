@@ -24,12 +24,10 @@ namespace {
 // periodic SumBoundary does not re-inject the outgoing content on the opposite
 // side. Does not modify particle state.
 template <typename Particle>
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE bool
-outside_periodic_empty_face(const Particle& p, const TestParams* parms,
-                            const amrex::GpuArray<amrex::ParticleReal,
-                                                  AMREX_SPACEDIM>& rlo,
-                            const amrex::GpuArray<amrex::ParticleReal,
-                                                  AMREX_SPACEDIM>& rhi) {
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE bool outside_periodic_empty_face(
+    const Particle& p, const TestParams* parms,
+    const amrex::GpuArray<amrex::ParticleReal, AMREX_SPACEDIM>& rlo,
+    const amrex::GpuArray<amrex::ParticleReal, AMREX_SPACEDIM>& rhi) {
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         if ((parms->boundary_condition[2 * d + 0] ==
                  BoundaryCondition::periodic_empty &&
