@@ -75,6 +75,10 @@ void fill_absorption_opacity(
         absorption_opacity_invcm[0][a] = 0.0;
         absorption_opacity_invcm[1][a] = 0.0;
     }
+    if (attenuation <= 0.0) {
+        // Zeros already stored. Skip constant inputs and NuLib.
+        return;
+    }
 
     // If opacity_method is 1, the code will use the inverse mean free paths in the input parameters to compute the collision term.
     if (parms->IMFP_method == 0) {
@@ -165,6 +169,10 @@ void fill_scattering_opacity(
     for (int a = 0; a < NUM_FLAVORS; ++a) {
         scattering_opacity_invcm[0][a] = 0.0;
         scattering_opacity_invcm[1][a] = 0.0;
+    }
+    if (attenuation <= 0.0) {
+        // Zeros already stored. Skip constant inputs and NuLib.
+        return;
     }
 
     // If opacity_method is 1, the code will use the inverse mean free paths in the input parameters to compute the collision term.

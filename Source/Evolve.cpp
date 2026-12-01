@@ -1101,21 +1101,12 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
             Real scattering_opacity_bar_brackets_invcm[NUM_FLAVORS]
                                                       [NUM_FLAVORS];
             Real scattering_opacity_invcm[2][NUM_FLAVORS];
-            if (parms->attenuation_scattering_opacity > 0.0) {
-                // Attenuated per-flavor scattering opacities. Brackets are linear
-                // in these values, so attenuation is not applied again.
-                fill_scattering_opacity(parms, rho_pp, T_pp, Ye_pp,
-                                        NuLib_tabulated_obj, energy_bin,
-                                        scattering_opacity_invcm);
-            } else {
-                // Both attenuations are off. Do not interpolate; brackets of a
-                // zero scattering opacity are zero, including a negative
-                // scattering attenuation.
-                for (int a = 0; a < NUM_FLAVORS; ++a) {
-                    scattering_opacity_invcm[0][a] = 0.0;
-                    scattering_opacity_invcm[1][a] = 0.0;
-                }
-            }
+            // Attenuated per-flavor scattering opacities. A nonpositive
+            // attenuation returns zeros. Brackets are linear in these values,
+            // so attenuation is not applied again.
+            fill_scattering_opacity(parms, rho_pp, T_pp, Ye_pp,
+                                    NuLib_tabulated_obj, energy_bin,
+                                    scattering_opacity_invcm);
             fill_scattering_brackets_opacity(
                 scattering_opacity_invcm, scattering_opacity_brackets_invcm,
                 scattering_opacity_bar_brackets_invcm);

@@ -34,10 +34,10 @@ void fill_chemical_potentials(const TestParams* parms, amrex::Real rho_pp,
  * absorption_opacity_invcm[0][a] is the neutrino absorption opacity and
  * absorption_opacity_invcm[1][a] is the antineutrino absorption opacity,
  * in 1/cm. Every entry is written.
- * attenuation_absorption_opacity is applied once. If both absorption and
- * scattering attenuations are <= 0, every entry is zero and NuLib is not
- * read. energy_bin is the NuLib idx_group for IMFP_method 2 and is unused
- * otherwise. Callable from the MeshToParticle device kernel.
+ * attenuation_absorption_opacity is applied once. If it is <= 0, every entry
+ * stays zero and neither the input opacities nor NuLib are read. energy_bin
+ * is the NuLib idx_group for IMFP_method 2 and is unused otherwise.
+ * Callable from the MeshToParticle device kernel.
  */
 AMREX_GPU_HOST_DEVICE
 void fill_absorption_opacity(
@@ -52,8 +52,9 @@ void fill_absorption_opacity(
  * scattering_opacity_invcm[0][a] is the neutrino scattering opacity and
  * scattering_opacity_invcm[1][a] is the antineutrino scattering opacity,
  * in 1/cm. Every entry is written. attenuation_scattering_opacity is applied
- * once. energy_bin is the NuLib idx_group for IMFP_method 2 and is unused
- * otherwise. Callable from device kernels.
+ * once. If it is <= 0, every entry stays zero and neither the input opacities
+ * nor NuLib are read. energy_bin is the NuLib idx_group for IMFP_method 2 and
+ * is unused otherwise. Callable from device kernels.
  */
 AMREX_GPU_HOST_DEVICE
 void fill_scattering_opacity(
