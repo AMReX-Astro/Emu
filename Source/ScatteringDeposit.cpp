@@ -76,8 +76,8 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
     // get boundary information
     const amrex::GpuArray<int, 3> domain_lo{
         domain.smallEnd(0), domain.smallEnd(1), domain.smallEnd(2)};
-    const amrex::GpuArray<int, 3> domain_hi{
-        domain.bigEnd(0), domain.bigEnd(1), domain.bigEnd(2)};
+    const amrex::GpuArray<int, 3> domain_hi{domain.bigEnd(0), domain.bigEnd(1),
+                                            domain.bigEnd(2)};
     const amrex::GpuArray<int, 3> reflect_lo{
         parms->boundary_condition[0] == BoundaryCondition::reflecting,
         parms->boundary_condition[2] == BoundaryCondition::reflecting,
@@ -115,8 +115,7 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
             bins.build(
                 num_particles, ptd, num_cells,
                 [=] AMREX_GPU_DEVICE(
-                    const FlavoredNeutrinoContainer::ConstPTDType&
-                        tile_data,
+                    const FlavoredNeutrinoContainer::ConstPTDType& tile_data,
                     int index) noexcept -> unsigned int {
                     const amrex::IntVect cell = amrex::getParticleCell(
                         tile_data, index, p_lo, dxi, domain);
@@ -127,8 +126,7 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                                  local_j >= 0 && local_j < box_len.y &&
                                  local_k >= 0 && local_k < box_len.z);
                     return static_cast<unsigned int>(
-                        (local_k * box_len.y + local_j) * box_len.x +
-                        local_i);
+                        (local_k * box_len.y + local_j) * box_len.x + local_i);
                 });
         }
 
@@ -143,8 +141,7 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
             amrex::ParallelFor(num_particles, [=] AMREX_GPU_DEVICE(
                                                   int sorted_index) {
                 const int p_index = bin_order[sorted_index];
-                FlavoredNeutrinoContainer::FNParticleConstView p{ptd,
-                                                                 p_index};
+                FlavoredNeutrinoContainer::FNParticleConstView p{ptd, p_index};
 
                 const amrex::IntVect home_cell =
                     amrex::getParticleCell(ptd, p_index, p_lo, dxi, domain);
@@ -186,8 +183,8 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
 
                 int energy_bin = 0;
                 if (parms->IMFP_method == 2) {
-                    energy_bin = NuLib_energies_obj.find_energy_bin(
-                        p.rdata(PIdx::pupt));
+                    energy_bin =
+                        NuLib_energies_obj.find_energy_bin(p.rdata(PIdx::pupt));
                 }
                 particle_scattering.energy_bin = energy_bin;
 
@@ -195,8 +192,7 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 // The helper writes every entry and applies attenuation
                 // once. A nonpositive attenuation returns zeros.
                 fill_scattering_opacity(
-                    parms, rho_pp, T_pp, Ye_pp, NuLib_tabulated_obj,
-                    energy_bin,
+                    parms, rho_pp, T_pp, Ye_pp, NuLib_tabulated_obj, energy_bin,
                     particle_scattering.scattering_opacity_invcm);
 
                 // IMFP_method 0 has no energy edges; skip rather than using
@@ -233,8 +229,7 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         const int num_cell_scat_comps = num_cells * n_scat_comps;
         BL_PROFILE_VAR("deposit_scattering_to_mesh_cell::gather",
                        blp_gather_scat);
-        amrex::ParallelFor(num_cell_scat_comps, [=] AMREX_GPU_DEVICE(
-                                                    int task) {
+        amrex::ParallelFor(num_cell_scat_comps, [=] AMREX_GPU_DEVICE(int task) {
             const int cell_index = task / n_scat_comps;
             const int scat_comp = task - cell_index * n_scat_comps;
 
@@ -263,8 +258,7 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
             const int home_k =
                 box_lo.z + (cell_index / (box_len.x * box_len.y));
 
-            amrex::Real inv_vol[stencil_width][stencil_width]
-                               [stencil_width];
+            amrex::Real inv_vol[stencil_width][stencil_width][stencil_width];
             ActiveMetric metric;
             for (int sk = 0; sk < stencil_width; ++sk) {
                 for (int sj = 0; sj < stencil_width; ++sj) {
@@ -283,8 +277,8 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 PIdx::N00_Re + nunubar * comps_per_block + herm_comp;
 
             StencilSums<stencil_width> sums;
-            for (int sorted_index = particle_begin;
-                 sorted_index < particle_end; ++sorted_index) {
+            for (int sorted_index = particle_begin; sorted_index < particle_end;
+                 ++sorted_index) {
                 const ParticleScattering& particle_scattering =
                     scattering[sorted_index];
                 if (particle_scattering.energy_bin != energy_target ||
@@ -293,8 +287,8 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 }
 
                 const amrex::Real value =
-                    ptd.rdata(particle_component_index)
-                        [bin_order[sorted_index]] *
+                    ptd.rdata(
+                        particle_component_index)[bin_order[sorted_index]] *
                     particle_scattering
                         .scattering_opacity_invcm[nunubar][flavor_a] *
                     particle_scattering.vphase_over_vphase;
@@ -308,16 +302,15 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                         for (int si = 0; si < stencil_width; ++si) {
                             sums.value[sk][sj][si] +=
                                 weight_jk *
-                                particle_scattering.shape_raw[0][si] *
-                                value * inv_vol[sk][sj][si];
+                                particle_scattering.shape_raw[0][si] * value *
+                                inv_vol[sk][sj][si];
                         }
                     }
                 }
             }
 
-            flush_stencil(sums, scatarr, scat_comp, 0, home_i, home_j,
-                          home_k, domain_lo, domain_hi, reflect_lo,
-                          reflect_hi);
+            flush_stencil(sums, scatarr, scat_comp, 0, home_i, home_j, home_k,
+                          domain_lo, domain_hi, reflect_lo, reflect_hi);
         });
         BL_PROFILE_VAR_STOP(blp_gather_scat);
 

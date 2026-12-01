@@ -1,10 +1,10 @@
 #include "Evolve.H"
-#include "ScatteringDeposit.H"
 #include <cmath>
 #include <string>
 #include "Constants.H"
 #include "FlavoredNeutrinoContainer.H"
 #include "ParticleInterpolator.H"
+#include "ScatteringDeposit.H"
 
 #include "EosTable.H"
 #include "EosTableFunctions.H"
