@@ -113,8 +113,8 @@ static_assert(SHAPE_FACTOR_ORDER <= 2,
 inline constexpr int stencil_width = 3;
 
 // Isotropic in-scattering deposit for the cell-parallel path. Zeros the
-// C_in_scat alias, accumulates when attenuation_scattering_opacity > 0, and
-// SumBoundary's that alias either way.
+// C_in_scat alias always. Accumulates and SumBoundary's that alias only when
+// attenuation_scattering_opacity > 0.
 void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                                      amrex::MultiFab& state,
                                      const amrex::Geometry& geom,
