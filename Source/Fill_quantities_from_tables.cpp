@@ -8,16 +8,20 @@ AMREX_GPU_HOST_DEVICE
 void fill_chemical_potentials(const TestParams* parms, amrex::Real rho_pp,
                               amrex::Real T_pp, amrex::Real Ye_pp,
                               const EOS_tabulated& EOS_tabulated_obj,
-                              amrex::Real (*munu)[NUM_FLAVORS],
-                              amrex::Real (*munubar)[NUM_FLAVORS]) {
+                              amrex::Real munu[2][NUM_FLAVORS]) {
+    for (int a = 0; a < NUM_FLAVORS; ++a) {
+        munu[0][a] = 0.0;
+        munu[1][a] = 0.0;
+    }
+
     // If opacity_method is 1, the code will use the chemical potentials in the input parameters to compute the collision term.
     if (parms->IMFP_method == 0) {
         // do nothing
     } else if (parms->IMFP_method == 1) {
-        for (int i = 0; i < NUM_FLAVORS; ++i) {
+        for (int a = 0; a < NUM_FLAVORS; ++a) {
             // Read neutrino and antineutrino chemical potential [ergs] from input parameters file.
-            munu[i][i] = parms->munu[0][i];
-            munubar[i][i] = parms->munu[1][i];
+            munu[0][a] = parms->munu[0][a];
+            munu[1][a] = parms->munu[1][a];
         }
     }
     // If opacity_method is 2, the code interpolates the electron neutrino chemical potential from the EoS table to compute the collision term.
@@ -52,9 +56,9 @@ void fill_chemical_potentials(const TestParams* parms, amrex::Real rho_pp,
         // munu -> "mu_e" - "muhat" [ergs]
         const double munu_val = (mue_out - muhat_out) * 1e6 * CGSUnitsConst::eV;
 
-        // Save neutrino and antineutrino chemical potential from EOS table in chemical potential matrix [ergs]
+        // Flavor 0 is the electron species. Heavier flavors stay zero.
         munu[0][0] = munu_val;
-        munubar[0][0] = -1.0 * munu_val;
+        munu[1][0] = -1.0 * munu_val;
     } else
         AMREX_ASSERT_WITH_MESSAGE(false,
                                   "only available opacity_method is 0, 1 or 2");
@@ -65,16 +69,22 @@ void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
                              amrex::Real T_pp, amrex::Real Ye_pp,
                              const NuLib_tabulated& NuLib_tabulated_obj,
                              int energy_bin,
-                             amrex::Real (*IMFP_abs)[NUM_FLAVORS],
-                             amrex::Real (*IMFP_absbar)[NUM_FLAVORS]) {
+                             amrex::Real absorption_opacity_invcm[2][NUM_FLAVORS]) {
+    const Real attenuation = parms->attenuation_absorption_opacity;
+
+    for (int a = 0; a < NUM_FLAVORS; ++a) {
+        absorption_opacity_invcm[0][a] = 0.0;
+        absorption_opacity_invcm[1][a] = 0.0;
+    }
+
     // If opacity_method is 1, the code will use the inverse mean free paths in the input parameters to compute the collision term.
     if (parms->IMFP_method == 0) {
         // do nothing
     } else if (parms->IMFP_method == 1) {
-        for (int i = 0; i < NUM_FLAVORS; ++i) {
+        for (int a = 0; a < NUM_FLAVORS; ++a) {
             // Read absorption inverse mean free path [1/cm] from input parameters file.
-            IMFP_abs[i][i] = parms->IMFP_abs[0][i];
-            IMFP_absbar[i][i] = parms->IMFP_abs[1][i];
+            absorption_opacity_invcm[0][a] = parms->IMFP_abs[0][a] * attenuation;
+            absorption_opacity_invcm[1][a] = parms->IMFP_abs[1][a] * attenuation;
         }
     }
     // If opacity_method is 2, the code interpolates absorption inverse mean free paths from the NuLib table.
@@ -104,7 +114,7 @@ void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
                        << absorption_opacity << std::endl;
 #endif
 
-        IMFP_abs[0][0] = absorption_opacity;
+        absorption_opacity_invcm[0][0] = absorption_opacity * attenuation;
 
         //electron antineutrino: [1, 0]
         idx_species = 1;
@@ -119,9 +129,9 @@ void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
                        << absorption_opacity << std::endl;
 #endif
 
-        IMFP_absbar[0][0] = absorption_opacity;
+        absorption_opacity_invcm[1][0] = absorption_opacity * attenuation;
 
-        //heavier ones: muon neutrino[0,1], muon antineutruino[1,1], tau neutrino[0,2], tau antineutrino[1,2]
+        //heavier ones: muon and tau neutrinos and antineutrinos, flavors a >= 1
         idx_species = 2;
         NuLib_tabulated_obj.get_absorption_opacity(
             rho, temperature, Ye, absorption_opacity, keyerr, anyerr,
@@ -134,9 +144,10 @@ void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
                        << absorption_opacity << std::endl;
 #endif
 
-        for (int i = 1; i < NUM_FLAVORS; ++i) {
-            IMFP_abs[i][i] = absorption_opacity;
-            IMFP_absbar[i][i] = absorption_opacity;
+        const Real heavy_opacity = absorption_opacity * attenuation;
+        for (int a = 1; a < NUM_FLAVORS; ++a) {
+            absorption_opacity_invcm[0][a] = heavy_opacity;
+            absorption_opacity_invcm[1][a] = heavy_opacity;
         }
     } else
         AMREX_ASSERT_WITH_MESSAGE(false,
@@ -148,16 +159,22 @@ void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
                              amrex::Real T_pp, amrex::Real Ye_pp,
                              const NuLib_tabulated& NuLib_tabulated_obj,
                              int energy_bin,
-                             amrex::Real (*IMFP_scat)[NUM_FLAVORS],
-                             amrex::Real (*IMFP_scatbar)[NUM_FLAVORS]) {
+                             amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS]) {
+    const Real attenuation = parms->attenuation_scattering_opacity;
+
+    for (int a = 0; a < NUM_FLAVORS; ++a) {
+        scattering_opacity_invcm[0][a] = 0.0;
+        scattering_opacity_invcm[1][a] = 0.0;
+    }
+
     // If opacity_method is 1, the code will use the inverse mean free paths in the input parameters to compute the collision term.
     if (parms->IMFP_method == 0) {
-        // do nothing
+        // zeros already stored; energy_bin is unused
     } else if (parms->IMFP_method == 1) {
-        for (int i = 0; i < NUM_FLAVORS; ++i) {
+        for (int a = 0; a < NUM_FLAVORS; ++a) {
             // Read scattering inverse mean free path [1/cm] from input parameters file.
-            IMFP_scat[i][i] = parms->IMFP_scat[0][i];
-            IMFP_scatbar[i][i] = parms->IMFP_scat[1][i];
+            scattering_opacity_invcm[0][a] = parms->IMFP_scat[0][a] * attenuation;
+            scattering_opacity_invcm[1][a] = parms->IMFP_scat[1][a] * attenuation;
         }
     }
     // If opacity_method is 2, the code interpolates scattering inverse mean free paths from the NuLib table.
@@ -173,7 +190,7 @@ void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
         const int idx_group = energy_bin;
 
         //idx_species = {0 for electron neutrino, 1 for electron antineutrino and 2 for all other heavier ones}
-        //electron neutrino: [0, 0]
+        //electron neutrino -> scattering_opacity_invcm[0][0]
         int idx_species = 0;
         double scattering_opacity;
         NuLib_tabulated_obj.get_scattering_opacity(
@@ -187,9 +204,9 @@ void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
                        << scattering_opacity << std::endl;
 #endif
 
-        IMFP_scat[0][0] = scattering_opacity;
+        scattering_opacity_invcm[0][0] = scattering_opacity * attenuation;
 
-        //electron antineutrino: [1, 0]
+        //electron antineutrino -> scattering_opacity_invcm[1][0]
         idx_species = 1;
         NuLib_tabulated_obj.get_scattering_opacity(
             rho, temperature, Ye, scattering_opacity, keyerr, anyerr,
@@ -202,9 +219,9 @@ void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
                        << scattering_opacity << std::endl;
 #endif
 
-        IMFP_scatbar[0][0] = scattering_opacity;
+        scattering_opacity_invcm[1][0] = scattering_opacity * attenuation;
 
-        //heavier ones: muon neutrino[0,1], muon antineutruino[1,1], tau neutrino[0,2], tau antineutrino[1,2]
+        //heavier ones: muon and tau neutrinos and antineutrinos, flavors a >= 1
         idx_species = 2;
         NuLib_tabulated_obj.get_scattering_opacity(
             rho, temperature, Ye, scattering_opacity, keyerr, anyerr,
@@ -217,9 +234,10 @@ void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
                        << scattering_opacity << std::endl;
 #endif
 
-        for (int i = 1; i < NUM_FLAVORS; ++i) {
-            IMFP_scat[i][i] = scattering_opacity;
-            IMFP_scatbar[i][i] = scattering_opacity;
+        const Real heavy_opacity = scattering_opacity * attenuation;
+        for (int a = 1; a < NUM_FLAVORS; ++a) {
+            scattering_opacity_invcm[0][a] = heavy_opacity;
+            scattering_opacity_invcm[1][a] = heavy_opacity;
         }
     } else
         AMREX_ASSERT_WITH_MESSAGE(false,
@@ -228,21 +246,17 @@ void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
 
 AMREX_GPU_HOST_DEVICE
 void fill_scattering_brackets_opacity(
-    const amrex::Real (*IMFP_scat)[NUM_FLAVORS],
-    const amrex::Real (*IMFP_scatbar)[NUM_FLAVORS],
-    amrex::Real (*IMFP_scat_brakets)[NUM_FLAVORS],
-    amrex::Real (*IMFP_scatbar_brakets)[NUM_FLAVORS]) {
-    Real scat_diag[NUM_FLAVORS];
-    Real scatbar_diag[NUM_FLAVORS];
-    for (int i = 0; i < NUM_FLAVORS; ++i) {
-        scat_diag[i] = IMFP_scat[i][i];
-        scatbar_diag[i] = IMFP_scatbar[i][i];
-    }
+    const amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS],
+    amrex::Real (*scattering_opacity_brackets_invcm)[NUM_FLAVORS],
+    amrex::Real (*scattering_opacity_bar_brackets_invcm)[NUM_FLAVORS]) {
     for (int i = 0; i < NUM_FLAVORS; ++i) {
         for (int j = 0; j < NUM_FLAVORS; ++j) {
-            IMFP_scat_brakets[i][j] = 0.5 * (scat_diag[i] + scat_diag[j]);
-            IMFP_scatbar_brakets[i][j] =
-                0.5 * (scatbar_diag[i] + scatbar_diag[j]);
+            scattering_opacity_brackets_invcm[i][j] =
+                0.5 * (scattering_opacity_invcm[0][i] +
+                       scattering_opacity_invcm[0][j]);
+            scattering_opacity_bar_brackets_invcm[i][j] =
+                0.5 * (scattering_opacity_invcm[1][i] +
+                       scattering_opacity_invcm[1][j]);
         }
     }
 }
