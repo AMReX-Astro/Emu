@@ -12,6 +12,7 @@
 #include "NuLibTable.H"
 
 #include "Metric.H"
+#include "Schwarzschild.H"
 
 #include "NuLibTableFunctions.H"
 
@@ -235,34 +236,12 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
                     NuLib_energies_obj.find_energy_bin(p.rdata(PIdx::pupt));
             }
 
-            // Neutrino inverse mean free path matrix for scatteting: diag( k_e , k_u , k_t )
-            Real IMFP_scat[NUM_FLAVORS][NUM_FLAVORS];
-            // Antineutrino inverse mean free path matrix for scattering: diag( kbar_e , kbar_u , kbar_t )
-            Real IMFP_scatbar[NUM_FLAVORS][NUM_FLAVORS];
-
-            for (int i = 0; i < NUM_FLAVORS; ++i) {
-                for (int j = 0; j < NUM_FLAVORS; ++j) {
-                    IMFP_scat[i][j] = 0.0;
-                    IMFP_scatbar[i][j] = 0.0;
-                }
-            }
-
-            // Skip the NuLib lookup when scattering is turned off; the matrices
-            // stay zero and the attenuation multiply below would zero them anyway.
-            if (parms->attenuation_scattering_opacity > 0.0) {
-                fill_scattering_opacity(parms, rho_pp, T_pp, Ye_pp,
-                                        NuLib_tabulated_obj, energy_bin,
-                                        IMFP_scat, IMFP_scatbar);
-
-                for (int i = 0; i < NUM_FLAVORS; ++i) {
-                    for (int j = 0; j < NUM_FLAVORS; ++j) {
-                        IMFP_scat[i][j] *=
-                            parms->attenuation_scattering_opacity;
-                        IMFP_scatbar[i][j] *=
-                            parms->attenuation_scattering_opacity;
-                    }
-                }
-            }
+            // Attenuated per-flavor scattering opacities, in 1/cm.
+            // scattering_opacity_invcm[0] neutrinos, [1] antineutrinos.
+            Real scattering_opacity_invcm[2][NUM_FLAVORS];
+            fill_scattering_opacity(parms, rho_pp, T_pp, Ye_pp,
+                                    NuLib_tabulated_obj, energy_bin,
+                                    scattering_opacity_invcm);
 
             Real E_bottom_erg;
             Real E_top_erg;
@@ -420,20 +399,24 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
                                 const int particle_index_base =
                                     PIdx::N00_Re + nunubar * ncomp;
 
-                                // Iterate Hermitian diagonal only: kappa_ab = delta_ab * kappa_a.
+                                // Iterate Hermitian diagonal only:
+                                // scattering_opacity_ab = delta_ab * scattering_opacity_a.
                                 // Diagonal: Re only.
                                 for (int a = 0; a < NUM_FLAVORS; ++a) {
                                     for (int b = a; b <= a; ++b) {
-                                        // Particle-local scattering IMFPs
+                                        // Particle-local scattering opacity
                                         // (already attenuated, 1/cm).
-                                        const amrex::Real IMFP_scat_a_cm =
-                                            (nunubar == 0) ? IMFP_scat[a][a]
-                                                           : IMFP_scatbar[a][a];
-
-                                        // kappa_ab = delta_ab * kappa_a
                                         const amrex::Real
-                                            kappa_scat_iso_mono_inverse_cm =
-                                                (a == b) ? IMFP_scat_a_cm : 0.0;
+                                            scattering_opacity_a_invcm =
+                                                scattering_opacity_invcm
+                                                    [nunubar][a];
+
+                                        // scattering_opacity_ab = delta_ab * scattering_opacity_a
+                                        const amrex::Real
+                                            scattering_opacity_iso_invcm =
+                                                (a == b)
+                                                    ? scattering_opacity_a_invcm
+                                                    : 0.0;
 
                                         // Deposit Re (always) and Im (off-diagonal only).
                                         const int n_reim = (b > a) ? 2 : 1;
@@ -460,7 +443,7 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
                                                     dOmega *
                                                     p.rdata(
                                                         particle_component_index) *
-                                                    kappa_scat_iso_mono_inverse_cm);
+                                                    scattering_opacity_iso_invcm);
                                         }
                                     }
                                 }
@@ -1147,86 +1130,42 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                 }
             }
 
-            // Declare matrices used in the QKE: absorption, scattering brackets,
-            // chemical potentials, and equilibrium distributions. Scattering
-            // IMFP diagonals are unused here and passed as nullptr.
-            Real IMFP_abs
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Neutrino inverse mean free path matrix for nucleon absortion: diag( k_e , k_u , k_t )
-            Real IMFP_absbar
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Antineutrino inverse mean free path matrix for nucleon absortion: diag( kbar_e , kbar_u , kbar_t )
-            Real IMFP_scat
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Neutrino inverse mean free path matrix for scatteting: diag( k_e , k_u , k_t )
-            Real IMFP_scatbar
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Antineutrino inverse mean free path matrix for scatteting: diag( kbar_e , kbar_u , kbar_t )
-            Real IMFP_scat_brackets
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Neutrino inverse mean free path matrix for scatteting: diag( k_e , k_u , k_t )
-            Real IMFP_scatbar_brackets
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Antineutrino inverse mean free path matrix for scatteting: diag( kbar_e , kbar_u , kbar_t )
-            Real f_eq
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Neutrino equilibrium Fermi-dirac distribution matrix: f_eq = diag( f_e , f_u , f_t )
-            Real f_eqbar
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Antineutrino equilibrium Fermi-dirac distribution matrix: f_eq = diag( fbar_e , fbar_u , fbar_t )
-            Real munu
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Neutrino chemical potential matrix: munu = diag ( munu_e , munu_x)
-            Real munubar
-                [NUM_FLAVORS]
-                [NUM_FLAVORS];  // Antineutrino chemical potential matrix: munu = diag ( munubar_e , munubar_x)
-
-            for (int i = 0; i < NUM_FLAVORS; ++i) {
-                for (int j = 0; j < NUM_FLAVORS; ++j) {
-                    IMFP_abs[i][j] = 0.0;
-                    IMFP_absbar[i][j] = 0.0;
-                    IMFP_scat[i][j] = 0.0;
-                    IMFP_scatbar[i][j] = 0.0;
-                    IMFP_scat_brackets[i][j] = 0.0;
-                    IMFP_scatbar_brackets[i][j] = 0.0;
-                    f_eq[i][j] = 0.0;
-                    f_eqbar[i][j] = 0.0;
-                    munu[i][j] = 0.0;
-                    munubar[i][j] = 0.0;
-                }
-            }
-
-            if (parms->attenuation_absorption_opacity > 0.0) {
-                fill_absorption_opacity(parms, rho_pp, T_pp, Ye_pp,
-                                        NuLib_tabulated_obj, energy_bin,
-                                        IMFP_abs, IMFP_absbar);
-                for (int i = 0; i < NUM_FLAVORS; ++i) {
-                    for (int j = 0; j < NUM_FLAVORS; ++j) {
-                        IMFP_abs[i][j] *= parms->attenuation_absorption_opacity;
-                        IMFP_absbar[i][j] *=
-                            parms->attenuation_absorption_opacity;
-                    }
-                }
-            }
-            if (parms->attenuation_scattering_opacity > 0.0) {
-                fill_scattering_opacity(parms, rho_pp, T_pp, Ye_pp,
-                                        NuLib_tabulated_obj, energy_bin,
-                                        IMFP_scat, IMFP_scatbar);
-                fill_scattering_brackets_opacity(IMFP_scat, IMFP_scatbar,
-                                                 IMFP_scat_brackets,
-                                                 IMFP_scatbar_brackets);
-                for (int i = 0; i < NUM_FLAVORS; ++i) {
-                    for (int j = 0; j < NUM_FLAVORS; ++j) {
-                        IMFP_scat_brackets[i][j] *=
-                            parms->attenuation_scattering_opacity;
-                        IMFP_scatbar_brackets[i][j] *=
-                            parms->attenuation_scattering_opacity;
-                    }
-                }
-            }
-
+            // Per-flavor chemical potentials and absorption opacities used by the
+            // QKE. Index 0 is neutrinos and index 1 is antineutrinos. Each helper
+            // writes every entry. Absorption attenuation is already applied.
+            Real munu[2][NUM_FLAVORS];
             fill_chemical_potentials(parms, rho_pp, T_pp, Ye_pp,
-                                     EOS_tabulated_obj, munu, munubar);
+                                     EOS_tabulated_obj, munu);
+
+            Real absorption_opacity_invcm[2][NUM_FLAVORS];
+            fill_absorption_opacity(parms, rho_pp, T_pp, Ye_pp,
+                                    NuLib_tabulated_obj, energy_bin,
+                                    absorption_opacity_invcm);
+
+            // Scattering-opacity brackets, in 1/cm. Off-diagonals are
+            // 0.5 * (scattering_opacity_i + scattering_opacity_j).
+            // fill_scattering_brackets_opacity writes every entry.
+            Real scattering_opacity_brackets_invcm[NUM_FLAVORS][NUM_FLAVORS];
+            Real scattering_opacity_bar_brackets_invcm[NUM_FLAVORS]
+                                                      [NUM_FLAVORS];
+            Real scattering_opacity_invcm[2][NUM_FLAVORS];
+            // Attenuated per-flavor scattering opacities. A nonpositive
+            // attenuation returns zeros. Brackets are linear in these values,
+            // so attenuation is not applied again.
+            fill_scattering_opacity(parms, rho_pp, T_pp, Ye_pp,
+                                    NuLib_tabulated_obj, energy_bin,
+                                    scattering_opacity_invcm);
+            fill_scattering_brackets_opacity(
+                scattering_opacity_invcm, scattering_opacity_brackets_invcm,
+                scattering_opacity_bar_brackets_invcm);
+
+            // Equilibrium occupation. [0][a] is neutrinos and [1][a] is
+            // antineutrinos. Method 0 and flavors not set below stay zero.
+            Real f_eq[2][NUM_FLAVORS];
+            for (int a = 0; a < NUM_FLAVORS; ++a) {
+                f_eq[0][a] = 0.0;
+                f_eq[1][a] = 0.0;
+            }
 
             // Compute equilibrium distribution functions and include Pauli blocking term if requested
             if (parms->IMFP_method == 1 || parms->IMFP_method == 2) {
@@ -1238,63 +1177,62 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                                   std::pow(PhysConst::hbar, 3)) *
                                  p.rdata(PIdx::N00_Re_eq) /
                                  p.rdata(PIdx::Vphase);
-                    f_eqbar[0][0] = 8.0 *
-                                    (std::pow(MathConst::pi, 3) *
-                                     std::pow(PhysConst::c, 3) *
-                                     std::pow(PhysConst::hbar, 3)) *
-                                    p.rdata(PIdx::N00_Rebar_eq) /
-                                    p.rdata(PIdx::Vphase);
-                    f_eq[1][1] = 8.0 *
+                    f_eq[1][0] = 8.0 *
+                                 (std::pow(MathConst::pi, 3) *
+                                  std::pow(PhysConst::c, 3) *
+                                  std::pow(PhysConst::hbar, 3)) *
+                                 p.rdata(PIdx::N00_Rebar_eq) /
+                                 p.rdata(PIdx::Vphase);
+                    f_eq[0][1] = 8.0 *
                                  (std::pow(MathConst::pi, 3) *
                                   std::pow(PhysConst::c, 3) *
                                   std::pow(PhysConst::hbar, 3)) *
                                  p.rdata(PIdx::N11_Re_eq) /
                                  p.rdata(PIdx::Vphase);
-                    f_eqbar[1][1] = 8.0 *
-                                    (std::pow(MathConst::pi, 3) *
-                                     std::pow(PhysConst::c, 3) *
-                                     std::pow(PhysConst::hbar, 3)) *
-                                    p.rdata(PIdx::N11_Rebar_eq) /
-                                    p.rdata(PIdx::Vphase);
+                    f_eq[1][1] = 8.0 *
+                                 (std::pow(MathConst::pi, 3) *
+                                  std::pow(PhysConst::c, 3) *
+                                  std::pow(PhysConst::hbar, 3)) *
+                                 p.rdata(PIdx::N11_Rebar_eq) /
+                                 p.rdata(PIdx::Vphase);
 #if NUM_FLAVORS == 3
-                    f_eq[2][2] = 8.0 *
+                    f_eq[0][2] = 8.0 *
                                  (std::pow(MathConst::pi, 3) *
                                   std::pow(PhysConst::c, 3) *
                                   std::pow(PhysConst::hbar, 3)) *
                                  p.rdata(PIdx::N22_Re_eq) /
                                  p.rdata(PIdx::Vphase);
-                    f_eqbar[2][2] = 8.0 *
-                                    (std::pow(MathConst::pi, 3) *
-                                     std::pow(PhysConst::c, 3) *
-                                     std::pow(PhysConst::hbar, 3)) *
-                                    p.rdata(PIdx::N22_Rebar_eq) /
-                                    p.rdata(PIdx::Vphase);
+                    f_eq[1][2] = 8.0 *
+                                 (std::pow(MathConst::pi, 3) *
+                                  std::pow(PhysConst::c, 3) *
+                                  std::pow(PhysConst::hbar, 3)) *
+                                 p.rdata(PIdx::N22_Rebar_eq) /
+                                 p.rdata(PIdx::Vphase);
 #endif
 #endif
                 } else {
-                    for (int i = 0; i < NUM_FLAVORS; ++i) {
+                    for (int a = 0; a < NUM_FLAVORS; ++a) {
                         // Calculate the Fermi-Dirac distribution for neutrinos and antineutrinos.
-                        f_eq[i][i] =
-                            1. / (1. + exp((p.rdata(PIdx::pupt) - munu[i][i]) /
+                        f_eq[0][a] =
+                            1. / (1. + exp((p.rdata(PIdx::pupt) - munu[0][a]) /
                                            T_pp));
-                        f_eqbar[i][i] =
-                            1. /
-                            (1. +
-                             exp((p.rdata(PIdx::pupt) - munubar[i][i]) / T_pp));
+                        f_eq[1][a] =
+                            1. / (1. + exp((p.rdata(PIdx::pupt) - munu[1][a]) /
+                                           T_pp));
 
-                        // Include the Pauli blocking term
+                        // Include the Pauli blocking term. Absorption attenuation
+                        // was already applied in fill_absorption_opacity.
                         if (parms->Do_Pauli_blocking == 1) {
-                            IMFP_abs[i][i] =
-                                IMFP_abs[i][i] /
+                            absorption_opacity_invcm[0][a] =
+                                absorption_opacity_invcm[0][a] /
                                 (1 -
-                                 f_eq[i]
-                                     [i]);  // Multiply the absortion inverse mean free path by the Pauli blocking term 1 / (1 - f_eq).
-                            IMFP_absbar[i][i] =
-                                IMFP_absbar[i][i] /
+                                 f_eq[0]
+                                     [a]);  // Multiply the absorption opacity by the Pauli blocking term 1 / (1 - f_eq).
+                            absorption_opacity_invcm[1][a] =
+                                absorption_opacity_invcm[1][a] /
                                 (1 -
-                                 f_eqbar
-                                     [i]
-                                     [i]);  // Multiply the absortion inverse mean free path by the Pauli blocking term 1 / (1 - f_eq).
+                                 f_eq[1]
+                                     [a]);  // Multiply the absorption opacity by the Pauli blocking term 1 / (1 - f_eq).
                         }
                     }
                 }
@@ -1305,20 +1243,35 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
 
             //getting the rhs of the geodesic equations in cartesian coordinate system
 
-            CartesianMetric metric;
+            GeodesicArray geodesic_rhs;
+            if (parms->bh_mass_cm > 0) {
+                // x/y/z were overwritten with dx/dt above; the metric needs
+                // the stage position (it shifts to the black hole center itself)
+                p.rdata(PIdx::x) = x;
+                p.rdata(PIdx::y) = y;
+                p.rdata(PIdx::z) = z;
+                const SchwCartesianMetric metric(
+                    parms->bh_mass_cm,
+                    amrex::RealVect(parms->bh_center_x, parms->bh_center_y,
+                                    parms->bh_center_z));
+                geodesic_rhs = metric.geodesic_rhs(p);
+            } else {
+                const CartesianMetric metric;
+                geodesic_rhs = metric.geodesic_rhs(p);
+            }
 
-            GeodesicArray geodesic_rhs = metric.geodesic_rhs(p);
-
+            // geodesic_rhs is d/d(ct) (geometric units, lengths in cm);
+            // Emu integrates in seconds, so scale by c
             // set the dx/dt values
             p.rdata(PIdx::time) = geodesic_rhs[0];
             p.rdata(PIdx::x) = geodesic_rhs[1] * PhysConst::c;
             p.rdata(PIdx::y) = geodesic_rhs[2] * PhysConst::c;
             p.rdata(PIdx::z) = geodesic_rhs[3] * PhysConst::c;
             // set the d(p)/dt values
-            p.rdata(PIdx::pupt) = geodesic_rhs[4];
-            p.rdata(PIdx::pupx) = geodesic_rhs[5];
-            p.rdata(PIdx::pupy) = geodesic_rhs[6];
-            p.rdata(PIdx::pupz) = geodesic_rhs[7];
+            p.rdata(PIdx::pupt) = geodesic_rhs[4] * PhysConst::c;
+            p.rdata(PIdx::pupx) = geodesic_rhs[5] * PhysConst::c;
+            p.rdata(PIdx::pupy) = geodesic_rhs[6] * PhysConst::c;
+            p.rdata(PIdx::pupz) = geodesic_rhs[7] * PhysConst::c;
 
             p.rdata(PIdx::Vphase) = 0;
             // Hydro is a lookup, not a time-evolved field.

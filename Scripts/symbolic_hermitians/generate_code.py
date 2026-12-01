@@ -240,14 +240,14 @@ if __name__ == "__main__":
     #============================#
     code = []
     length = sympy.symbols("length",real=True)
-    rho = sympy.symbols("fab(i\,j\,k\,GIdx\:\:rho)",real=True)
-    Ye = sympy.symbols("fab(i\,j\,k\,GIdx\:\:Ye)",real=True)
-    mp = sympy.symbols("PhysConst\:\:Mp",real=True)
-    sqrt2GF = sympy.symbols("M_SQRT2*PhysConst\:\:GF",real=True)
+    rho = sympy.symbols(r"fab(i\,j\,k\,GIdx\:\:rho)",real=True)
+    Ye = sympy.symbols(r"fab(i\,j\,k\,GIdx\:\:Ye)",real=True)
+    mp = sympy.symbols(r"PhysConst\:\:Mp",real=True)
+    sqrt2GF = sympy.symbols(r"M_SQRT2*PhysConst\:\:GF",real=True)
 
     # spherically symmetric part
-    N    = HermitianMatrix(args.N, "fab(i\,j\,k\,GIdx::N{}{}_{})")
-    Nbar = HermitianMatrix(args.N, "fab(i\,j\,k\,GIdx::N{}{}_{}bar)")
+    N    = HermitianMatrix(args.N, r"fab(i\,j\,k\,GIdx::N{}{}_{})")
+    Nbar = HermitianMatrix(args.N, r"fab(i\,j\,k\,GIdx::N{}{}_{}bar)")
     HSI  = (N-Nbar.conjugate())
     HSI.H[0,0] += rho*Ye/mp
     V_adaptive2 = HSI.SU_vector_magnitude2()
@@ -255,8 +255,8 @@ if __name__ == "__main__":
 
     # flux part
     for component in ["x","y","z"]:
-        F    = HermitianMatrix(args.N, "fab(i\,j\,k\,GIdx::F"+component+"{}{}_{})")
-        Fbar = HermitianMatrix(args.N, "fab(i\,j\,k\,GIdx::F"+component+"{}{}_{}bar)")
+        F    = HermitianMatrix(args.N, r"fab(i\,j\,k\,GIdx::F"+component+"{}{}_{})")
+        Fbar = HermitianMatrix(args.N, r"fab(i\,j\,k\,GIdx::F"+component+"{}{}_{}bar)")
         HSI  = (F-Fbar)
         V_adaptive2 = HSI.SU_vector_magnitude2()
         code.append("V_adaptive2 += "+sympy.cxxcode(sympy.simplify(V_adaptive2))+";")
@@ -330,10 +330,10 @@ if __name__ == "__main__":
     # rather than re-inlining the full expression (keeping the generated code small).
 
     # Physical constants and per-particle scalars, referenced by their C++ names.
-    hbar    = sympy.symbols("PhysConst\:\:hbar", real=True)
-    c       = sympy.symbols("PhysConst\:\:c", real=True)
-    pi      = sympy.symbols("MathConst\:\:pi", real=True)
-    V_phase = sympy.symbols("p.rdata(PIdx\:\:Vphase)", real=True)
+    hbar    = sympy.symbols(r"PhysConst\:\:hbar", real=True)
+    c       = sympy.symbols(r"PhysConst\:\:c", real=True)
+    pi      = sympy.symbols(r"MathConst\:\:pi", real=True)
+    V_phase = sympy.symbols(r"p.rdata(PIdx\:\:Vphase)", real=True)
     attenuation_to_hamiltonian = sympy.symbols("parms->attenuation_hamiltonians", real=True)
 
     # Emit an "amrex::Real lhs = rhs;" declaration for each independent component.
@@ -343,36 +343,48 @@ if __name__ == "__main__":
     code = []
     for t in tails:  # "" -> neutrinos, "bar" -> antineutrinos
 
-        # Equilibrium occupation f_eq, copied from the input array into named scalars.
-        f_eq = HermitianMatrix(args.N, "f_eq_{}{}_{}"+t)
-        f_eq.H = HermitianMatrix(args.N, "f_eq"+t+"[{}][{}]").H
-        code += declare(f_eq)
-
-        # Gamma = (absorption inverse mean free path) / 2.
-        Gamma = HermitianMatrix(args.N, "Gamma_{}{}_{}"+t)
-        Gamma.H = HermitianMatrix(args.N, "IMFP_abs"+t+"[{}][{}]").H / 2
-        code += declare(Gamma)
+        # Absorption opacity and equilibrium occupation are diagonal. Neutrino
+        # flavor a is f_eq[0][a] / absorption_opacity_invcm[0][a]; antineutrino
+        # flavor a is index [1][a]. Off-diagonal entries are identically zero,
+        # so they are not stored and drop out of the collision term below.
+        nu = 0 if t == "" else 1
+        f_named = []
+        g_named = []
+        n_named = []
+        for i in range(args.N):
+            code.append("amrex::Real f_eq_{}{}_Re{} = f_eq[{}][{}];".format(i, i, t, nu, i))
+            code.append("amrex::Real Gamma_{}{}_Re{} = (1.0/2.0)*absorption_opacity_invcm[{}][{}];".format(i, i, t, nu, i))
+            f_named.append(sympy.symbols("f_eq_{}{}_Re{}".format(i, i, t), real=True))
+            g_named.append(sympy.symbols("Gamma_{}{}_Re{}".format(i, i, t), real=True))
+            n_named.append(sympy.symbols("N_eq_{}{}_Re{}".format(i, i, t), real=True))
 
         # Equilibrium number matrix N_eq = f_eq * Vphase / (2 pi hbar c)^3.
-        N_eq = HermitianMatrix(args.N, "N_eq_{}{}_{}"+t)
-        N_eq.H = HermitianMatrix(args.N, "f_eq_{}{}_{}"+t).H * V_phase / (2*pi*hbar*c)**3
-        code += declare(N_eq)
+        # Only the diagonal is nonzero.
+        Gamma_H = sympy.zeros(args.N)
+        N_eq_H = sympy.zeros(args.N)
+        for i in range(args.N):
+            N_eq_expr = sympy.simplify(f_named[i] * V_phase / (2*pi*hbar*c)**3)
+            code.append("amrex::Real N_eq_{}{}_Re{} = {};".format(
+                i, i, t, sympy.cxxcode(N_eq_expr)))
+            Gamma_H[i, i] = g_named[i]
+            N_eq_H[i, i] = n_named[i]
 
-        # Collision term C = {Gamma, N_eq - N} + C_in_scat - kappa_brackets ○ N.
-        # kappa_brackets is a real flavor matrix (IMFP array); multiply Re/Im of N
-        # by the same real kappa_ij (Hadamard product).
-        Gamma = HermitianMatrix(args.N, "Gamma_{}{}_{}"+t)
-        N     = HermitianMatrix(args.N, "p.rdata(PIdx::N{}{}_{}"+t+")")
-        N_eq  = HermitianMatrix(args.N, "N_eq_{}{}_{}"+t)
+        # Collision term C = {Gamma, N_eq - N} + C_in_scat - scattering_opacity_brackets ○ N.
+        # scattering_opacity_brackets_invcm is a real flavor matrix in 1/cm;
+        # multiply Re/Im of N by the same real entry (Hadamard product).
+        # Gamma and N_eq are diagonal.
+        N = HermitianMatrix(args.N, "p.rdata(PIdx::N{}{}_{}"+t+")")
         # C_in_scat_pp is a plain C++ array declared and filled by hand in
         # Evolve.cpp, indexed [nu/nubar][PIdx::Re or PIdx::Im][i][j].
         # HermitianMatrix fills the template with .format(i, j, "Re"/"Im"),
         # hence the positional fields {0}, {1}, {2}.
         C_scat = HermitianMatrix(args.N, "C_in_scat_pp[{}][PIdx::{{2}}][{{0}}][{{1}}]".format(1 if t == "bar" else 0))
-        kappa = sympy.Matrix(args.N, args.N, lambda i, j: sympy.symbols("IMFP_scat"+t+"_brackets[{}][{}]".format(i, j), real=True))
+        bracket_name = ("scattering_opacity_bar_brackets_invcm" if t == "bar"
+                        else "scattering_opacity_brackets_invcm")
+        scattering_opacity_brackets = sympy.Matrix(args.N, args.N, lambda i, j: sympy.symbols("{}[{}][{}]".format(bracket_name, i, j), real=True))
         C = HermitianMatrix(args.N, "C_{}{}_{}"+t)
-        C.H = (Gamma.H * (N_eq.H - N.H) + (N_eq.H - N.H) * Gamma.H
-               + C_scat.H - kappa.multiply_elementwise(N.H))
+        C.H = (Gamma_H * (N_eq_H - N.H) + (N_eq_H - N.H) * Gamma_H
+               + C_scat.H - scattering_opacity_brackets.multiply_elementwise(N.H))
         code += declare(C)
 
         # QKE right-hand side: dN/dt = c*C - (i/hbar)*attenuation*[H, N].
