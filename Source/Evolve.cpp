@@ -592,9 +592,12 @@ static_assert(sizeof(ParticleGeometry) == 12 * sizeof(amrex::Real),
 // ParticleGeometry. Raw shape weights do not include Cartesian inv_cell_volume;
 // V_cell of the destination stencil cell is applied in the scattering gather.
 struct ParticleScattering {
-    amrex::Real shape_raw[3][stencil_width];  // [x/y/z][stencil offset]
-    amrex::Real kappa[2][NUM_FLAVORS];        // attenuated nu / nubar diagonals
-    amrex::Real vphase_over_vphase;           // Vphase / V_phase_without_volume
+    // [x/y/z][stencil offset]
+    amrex::Real shape_raw[3][stencil_width];
+    // attenuated nu / nubar, 1/cm
+    amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS];
+    // Vphase / V_phase_without_volume
+    amrex::Real vphase_over_vphase;
     int energy_bin;
     int pad;
 };
@@ -814,29 +817,12 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 }
                 particle_scattering.energy_bin = energy_bin;
 
-                Real IMFP_scat[NUM_FLAVORS][NUM_FLAVORS];
-                Real IMFP_scatbar[NUM_FLAVORS][NUM_FLAVORS];
-                for (int i = 0; i < NUM_FLAVORS; ++i) {
-                    for (int j = 0; j < NUM_FLAVORS; ++j) {
-                        IMFP_scat[i][j] = 0.0;
-                        IMFP_scatbar[i][j] = 0.0;
-                    }
-                }
-                fill_scattering_opacity(parms, rho_pp, T_pp, Ye_pp,
-                                        NuLib_tabulated_obj, energy_bin,
-                                        IMFP_scat, IMFP_scatbar);
-                for (int i = 0; i < NUM_FLAVORS; ++i) {
-                    for (int j = 0; j < NUM_FLAVORS; ++j) {
-                        IMFP_scat[i][j] *=
-                            parms->attenuation_scattering_opacity;
-                        IMFP_scatbar[i][j] *=
-                            parms->attenuation_scattering_opacity;
-                    }
-                }
-                for (int a = 0; a < NUM_FLAVORS; ++a) {
-                    particle_scattering.kappa[0][a] = IMFP_scat[a][a];
-                    particle_scattering.kappa[1][a] = IMFP_scatbar[a][a];
-                }
+                // Attenuated per-flavor scattering opacities, in 1/cm.
+                // The helper writes every entry and applies attenuation once.
+                // A nonpositive attenuation returns zeros.
+                fill_scattering_opacity(
+                    parms, rho_pp, T_pp, Ye_pp, NuLib_tabulated_obj, energy_bin,
+                    particle_scattering.scattering_opacity_invcm);
 
                 // IMFP_method 0 has no energy edges; skip rather than using
                 // uninitialized E_bottom_erg / E_top_erg (atomic kernel bug).
@@ -999,7 +985,8 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                     const amrex::Real value =
                         ptd.rdata(
                             particle_component_index)[bin_order[sorted_index]] *
-                        particle_scattering.kappa[nunubar][flavor_a] *
+                        particle_scattering
+                            .scattering_opacity_invcm[nunubar][flavor_a] *
                         particle_scattering.vphase_over_vphase;
 
                     for (int sk = 0; sk < stencil_width; ++sk) {
