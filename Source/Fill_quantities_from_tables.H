@@ -40,11 +40,10 @@ void fill_chemical_potentials(const TestParams* parms, amrex::Real rho_pp,
  * otherwise. Callable from the MeshToParticle device kernel.
  */
 AMREX_GPU_HOST_DEVICE
-void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
-                             amrex::Real T_pp, amrex::Real Ye_pp,
-                             const NuLib_tabulated& NuLib_tabulated_obj,
-                             int energy_bin,
-                             amrex::Real absorption_opacity_invcm[2][NUM_FLAVORS]);
+void fill_absorption_opacity(
+    const TestParams* parms, amrex::Real rho_pp, amrex::Real T_pp,
+    amrex::Real Ye_pp, const NuLib_tabulated& NuLib_tabulated_obj,
+    int energy_bin, amrex::Real absorption_opacity_invcm[2][NUM_FLAVORS]);
 
 /**
  * @brief Fill attenuated per-flavor scattering opacities according to
@@ -57,11 +56,10 @@ void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
  * otherwise. Callable from device kernels.
  */
 AMREX_GPU_HOST_DEVICE
-void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
-                             amrex::Real T_pp, amrex::Real Ye_pp,
-                             const NuLib_tabulated& NuLib_tabulated_obj,
-                             int energy_bin,
-                             amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS]);
+void fill_scattering_opacity(
+    const TestParams* parms, amrex::Real rho_pp, amrex::Real T_pp,
+    amrex::Real Ye_pp, const NuLib_tabulated& NuLib_tabulated_obj,
+    int energy_bin, amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS]);
 
 /**
  * @brief Fill scattering-bracket inverse mean free paths from attenuated

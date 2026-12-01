@@ -65,11 +65,10 @@ void fill_chemical_potentials(const TestParams* parms, amrex::Real rho_pp,
 }
 
 AMREX_GPU_HOST_DEVICE
-void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
-                             amrex::Real T_pp, amrex::Real Ye_pp,
-                             const NuLib_tabulated& NuLib_tabulated_obj,
-                             int energy_bin,
-                             amrex::Real absorption_opacity_invcm[2][NUM_FLAVORS]) {
+void fill_absorption_opacity(
+    const TestParams* parms, amrex::Real rho_pp, amrex::Real T_pp,
+    amrex::Real Ye_pp, const NuLib_tabulated& NuLib_tabulated_obj,
+    int energy_bin, amrex::Real absorption_opacity_invcm[2][NUM_FLAVORS]) {
     const Real attenuation = parms->attenuation_absorption_opacity;
 
     for (int a = 0; a < NUM_FLAVORS; ++a) {
@@ -83,8 +82,10 @@ void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
     } else if (parms->IMFP_method == 1) {
         for (int a = 0; a < NUM_FLAVORS; ++a) {
             // Read absorption inverse mean free path [1/cm] from input parameters file.
-            absorption_opacity_invcm[0][a] = parms->IMFP_abs[0][a] * attenuation;
-            absorption_opacity_invcm[1][a] = parms->IMFP_abs[1][a] * attenuation;
+            absorption_opacity_invcm[0][a] =
+                parms->IMFP_abs[0][a] * attenuation;
+            absorption_opacity_invcm[1][a] =
+                parms->IMFP_abs[1][a] * attenuation;
         }
     }
     // If opacity_method is 2, the code interpolates absorption inverse mean free paths from the NuLib table.
@@ -155,11 +156,10 @@ void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
 }
 
 AMREX_GPU_HOST_DEVICE
-void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
-                             amrex::Real T_pp, amrex::Real Ye_pp,
-                             const NuLib_tabulated& NuLib_tabulated_obj,
-                             int energy_bin,
-                             amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS]) {
+void fill_scattering_opacity(
+    const TestParams* parms, amrex::Real rho_pp, amrex::Real T_pp,
+    amrex::Real Ye_pp, const NuLib_tabulated& NuLib_tabulated_obj,
+    int energy_bin, amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS]) {
     const Real attenuation = parms->attenuation_scattering_opacity;
 
     for (int a = 0; a < NUM_FLAVORS; ++a) {
@@ -173,8 +173,10 @@ void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
     } else if (parms->IMFP_method == 1) {
         for (int a = 0; a < NUM_FLAVORS; ++a) {
             // Read scattering inverse mean free path [1/cm] from input parameters file.
-            scattering_opacity_invcm[0][a] = parms->IMFP_scat[0][a] * attenuation;
-            scattering_opacity_invcm[1][a] = parms->IMFP_scat[1][a] * attenuation;
+            scattering_opacity_invcm[0][a] =
+                parms->IMFP_scat[0][a] * attenuation;
+            scattering_opacity_invcm[1][a] =
+                parms->IMFP_scat[1][a] * attenuation;
         }
     }
     // If opacity_method is 2, the code interpolates scattering inverse mean free paths from the NuLib table.

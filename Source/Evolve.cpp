@@ -374,13 +374,17 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
                                     for (int b = a; b <= a; ++b) {
                                         // Particle-local scattering opacity
                                         // (already attenuated, 1/cm).
-                                        const amrex::Real scattering_opacity_a_invcm =
-                                            scattering_opacity_invcm[nunubar][a];
+                                        const amrex::Real
+                                            scattering_opacity_a_invcm =
+                                                scattering_opacity_invcm
+                                                    [nunubar][a];
 
                                         // scattering_opacity_ab = delta_ab * scattering_opacity_a
                                         const amrex::Real
                                             scattering_opacity_iso_invcm =
-                                                (a == b) ? scattering_opacity_a_invcm : 0.0;
+                                                (a == b)
+                                                    ? scattering_opacity_a_invcm
+                                                    : 0.0;
 
                                         // Deposit Re (always) and Im (off-diagonal only).
                                         const int n_reim = (b > a) ? 2 : 1;
@@ -1094,7 +1098,8 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
             // 0.5 * (scattering_opacity_i + scattering_opacity_j).
             // fill_scattering_brackets_opacity writes every entry.
             Real scattering_opacity_brackets_invcm[NUM_FLAVORS][NUM_FLAVORS];
-            Real scattering_opacity_bar_brackets_invcm[NUM_FLAVORS][NUM_FLAVORS];
+            Real scattering_opacity_bar_brackets_invcm[NUM_FLAVORS]
+                                                      [NUM_FLAVORS];
             Real scattering_opacity_invcm[2][NUM_FLAVORS];
             if (parms->attenuation_scattering_opacity > 0.0) {
                 // Attenuated per-flavor scattering opacities. Brackets are linear
