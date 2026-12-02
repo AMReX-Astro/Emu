@@ -301,15 +301,6 @@ struct TestParams : public amrex::Gpu::Managed {
         // Flag for collision term treatment
         pp.get("IMFP_method", IMFP_method);
 
-        // The Gaussian initial condition needs the single energy bin edges
-        // (energy_grid_bottom_MeV / energy_grid_top_MeV) that only
-        // IMFP_method = 1 reads.
-        if (analytic_initial_conditions == 1 && IMFP_method != 1)
-            amrex::Abort(
-                "analytic_initial_conditions = 1 requires IMFP_method = 1, "
-                "but got IMFP_method = " +
-                std::to_string(IMFP_method));
-
         for (int i = 0; i < NUM_FLAVORS; ++i) {
             IMFP_abs[0][i] = 0.0;
             IMFP_abs[1][i] = 0.0;
