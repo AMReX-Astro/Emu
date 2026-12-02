@@ -276,9 +276,8 @@ void evolve_flavor(const TestParams* parms) {
     TimeIntegrator<FlavoredNeutrinoContainer> integrator(neutrinos_old);
 
     auto plot_output_required_for = [&](int output_step) {
-        const bool write_plotfile =
-            parms->write_plot_every > 0 &&
-            output_step % parms->write_plot_every == 0;
+        const bool write_plotfile = parms->write_plot_every > 0 &&
+                                    output_step % parms->write_plot_every == 0;
         const bool write_plot_particles =
             parms->write_plot_particles_every > 0 &&
             output_step % parms->write_plot_particles_every == 0;
