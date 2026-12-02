@@ -332,15 +332,8 @@ void FlavoredNeutrinoContainer::InitParticles(const TestParams* parms) {
                             p.rdata(i_attrib) =
                                 particle_data_p[i_direction][i_attrib];
 
-                        // With analytic_initial_conditions = 1 the N columns of the
-                        // file are placeholders (st14 writes NaN) that
-                        // ApplyAnalyticInitialConditions overwrites right after this
-                        // routine, so they are neither checked nor scaled here.
-                        const bool use_file_occupations =
-                            (parms->analytic_initial_conditions == 0);
-
                         // basic checks
-                        if (use_file_occupations) {
+                        if (parms->analytic_initial_conditions == 0) {
                             AMREX_ASSERT(p.rdata(PIdx::N00_Re) >= 0);
                             AMREX_ASSERT(p.rdata(PIdx::N11_Re) >= 0);
                             AMREX_ASSERT(p.rdata(PIdx::N00_Rebar) >= 0);
@@ -363,7 +356,7 @@ void FlavoredNeutrinoContainer::InitParticles(const TestParams* parms) {
                         p.rdata(PIdx::time) = 0;
 
                         // scale particle numbers based on number of points per cell and the cell volume
-                        if (use_file_occupations) {
+                        if (parms->analytic_initial_conditions == 0) {
                             p.rdata(PIdx::N00_Re) *= scale_fac;
                             p.rdata(PIdx::N11_Re) *= scale_fac;
                             p.rdata(PIdx::N00_Rebar) *= scale_fac;
