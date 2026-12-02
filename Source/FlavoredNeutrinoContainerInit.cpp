@@ -176,6 +176,8 @@ void FlavoredNeutrinoContainer::InitParticles(const TestParams* parms) {
     const auto p_lo = Geom(lev).ProbLoArray();
     const auto& a_bounds = Geom(lev).ProbDomain();
 
+    const int coord_sys = parms->coord_sys;
+
     const int nlocs_per_cell =
         AMREX_D_TERM(parms->nppc[0], *parms->nppc[1], *parms->nppc[2]);
 
@@ -386,7 +388,6 @@ void FlavoredNeutrinoContainer::InitParticles(const TestParams* parms) {
                         // From initial conditions, Vphase gets dOmega * dE^3 / 3
                         // Here we multiply this value by the cell volume dx[0] * dx[1] * dx[2]
                         // Divide by the number of particle emission points inside the cell
-                        // Always scaled: ApplyAnalyticInitialConditions relies on it.
                         p.rdata(PIdx::Vphase) *= scale_fac;
 
                     }  // loop over direction

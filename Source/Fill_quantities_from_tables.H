@@ -17,61 +17,67 @@
  * @brief Fill neutrino and antineutrino chemical potentials according to
  *        IMFP_method (0: none, 1: constant input, 2: EoS interpolation).
  *
- * Matrices are assumed to be zero-initialized by the caller.
+ * munu[0][a] is the neutrino chemical potential and munu[1][a] is the
+ * antineutrino chemical potential, in erg. Every entry is written.
  * Callable from the MeshToParticle device kernel.
  */
 AMREX_GPU_HOST_DEVICE
 void fill_chemical_potentials(const TestParams* parms, amrex::Real rho_pp,
                               amrex::Real T_pp, amrex::Real Ye_pp,
                               const EOS_tabulated& EOS_tabulated_obj,
-                              amrex::Real (*munu)[NUM_FLAVORS],
-                              amrex::Real (*munubar)[NUM_FLAVORS]);
+                              amrex::Real munu[2][NUM_FLAVORS]);
 
 /**
- * @brief Fill absorption inverse mean free paths according to IMFP_method
- *        (0: none, 1: constant input, 2: NuLib interpolation).
- *
- * energy_bin is the NuLib idx_group for IMFP_method 2.
- * Matrices are assumed to be zero-initialized by the caller.
- * Callable from the MeshToParticle device kernel.
- */
-AMREX_GPU_HOST_DEVICE
-void fill_absorption_opacity(const TestParams* parms, amrex::Real rho_pp,
-                             amrex::Real T_pp, amrex::Real Ye_pp,
-                             const NuLib_tabulated& NuLib_tabulated_obj,
-                             int energy_bin,
-                             amrex::Real (*IMFP_abs)[NUM_FLAVORS],
-                             amrex::Real (*IMFP_absbar)[NUM_FLAVORS]);
-
-/**
- * @brief Fill scattering inverse mean free path diagonals according to
+ * @brief Fill attenuated absorption inverse mean free paths according to
  *        IMFP_method (0: none, 1: constant input, 2: NuLib interpolation).
  *
- * energy_bin is the NuLib idx_group for IMFP_method 2.
- * Matrices are assumed to be zero-initialized by the caller.
+ * absorption_opacity_invcm[0][a] is the neutrino absorption opacity and
+ * absorption_opacity_invcm[1][a] is the antineutrino absorption opacity,
+ * in 1/cm. Every entry is written.
+ * attenuation_absorption_opacity is applied once. If it is <= 0, every entry
+ * stays zero and neither the input opacities nor NuLib are read. energy_bin
+ * is the NuLib idx_group for IMFP_method 2 and is unused otherwise.
  * Callable from the MeshToParticle device kernel.
  */
 AMREX_GPU_HOST_DEVICE
-void fill_scattering_opacity(const TestParams* parms, amrex::Real rho_pp,
-                             amrex::Real T_pp, amrex::Real Ye_pp,
-                             const NuLib_tabulated& NuLib_tabulated_obj,
-                             int energy_bin,
-                             amrex::Real (*IMFP_scat)[NUM_FLAVORS],
-                             amrex::Real (*IMFP_scatbar)[NUM_FLAVORS]);
+void fill_absorption_opacity(
+    const TestParams* parms, amrex::Real rho_pp, amrex::Real T_pp,
+    amrex::Real Ye_pp, const NuLib_tabulated& NuLib_tabulated_obj,
+    int energy_bin, amrex::Real absorption_opacity_invcm[2][NUM_FLAVORS]);
 
 /**
- * @brief Fill scattering-bracket inverse mean free paths from the non-bracket
- *        scattering diagonals.
+ * @brief Fill attenuated per-flavor scattering opacities according to
+ *        IMFP_method (0: none, 1: constant input, 2: NuLib interpolation).
  *
- * IMFP_scat_brakets[i][j] = 0.5 * (IMFP_scat[i][i] + IMFP_scat[j][j]),
- * and likewise for the antineutrino matrices.
- * Callable from the MeshToParticle device kernel.
+ * scattering_opacity_invcm[0][a] is the neutrino scattering opacity and
+ * scattering_opacity_invcm[1][a] is the antineutrino scattering opacity,
+ * in 1/cm. Every entry is written. attenuation_scattering_opacity is applied
+ * once. If it is <= 0, every entry stays zero and neither the input opacities
+ * nor NuLib are read. energy_bin is the NuLib idx_group for IMFP_method 2 and
+ * is unused otherwise. Callable from device kernels.
+ */
+AMREX_GPU_HOST_DEVICE
+void fill_scattering_opacity(
+    const TestParams* parms, amrex::Real rho_pp, amrex::Real T_pp,
+    amrex::Real Ye_pp, const NuLib_tabulated& NuLib_tabulated_obj,
+    int energy_bin, amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS]);
+
+/**
+ * @brief Fill scattering-bracket inverse mean free paths from attenuated
+ *        per-flavor opacities.
+ *
+ * scattering_opacity_brackets_invcm[i][j] =
+ *     0.5 * (scattering_opacity_invcm[0][i] + scattering_opacity_invcm[0][j]),
+ * and likewise for antineutrinos into scattering_opacity_bar_brackets_invcm
+ * from scattering_opacity_invcm[1]. Every entry is written, in 1/cm.
+ * scattering_opacity_invcm already includes attenuation_scattering_opacity.
+ * Outputs do not need to be zero-initialized. Callable from the
+ * MeshToParticle device kernel.
  */
 AMREX_GPU_HOST_DEVICE
 void fill_scattering_brackets_opacity(
-    const amrex::Real (*IMFP_scat)[NUM_FLAVORS],
-    const amrex::Real (*IMFP_scatbar)[NUM_FLAVORS],
-    amrex::Real (*IMFP_scat_brakets)[NUM_FLAVORS],
-    amrex::Real (*IMFP_scatbar_brakets)[NUM_FLAVORS]);
+    const amrex::Real scattering_opacity_invcm[2][NUM_FLAVORS],
+    amrex::Real (*scattering_opacity_brackets_invcm)[NUM_FLAVORS],
+    amrex::Real (*scattering_opacity_bar_brackets_invcm)[NUM_FLAVORS]);
 
 #endif  // FILL_QUANTITIES_FROM_TABLES_H_
