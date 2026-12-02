@@ -715,13 +715,19 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
 
 void deposit_to_mesh(const FlavoredNeutrinoContainer& neutrinos,
                      MultiFab& state, const Geometry& geom,
-                     const TestParams* parms) {
+                     const TestParams* parms, bool plot_output_required) {
     BL_PROFILE("deposit_to_mesh()");
     if (parms->deposit_method == 0) {
         deposit_to_mesh_atomic(neutrinos, state, geom, parms);
     } else if (parms->deposit_method == 1) {
-        deposit_to_mesh_cell(neutrinos, state, geom, parms);
-        deposit_scattering_to_mesh_cell(neutrinos, state, geom, parms);
+        const bool deposit_moments =
+            parms->attenuation_hamiltonians > 0.0 || plot_output_required;
+        if (deposit_moments) {
+            deposit_to_mesh_cell(neutrinos, state, geom, parms);
+        }
+        if (parms->attenuation_scattering_opacity > 0.0) {
+            deposit_scattering_to_mesh_cell(neutrinos, state, geom, parms);
+        }
     } else {
         // Deposit both ways and compare the field itself, before the time
         // integration amplifies any difference.

@@ -69,7 +69,7 @@ amrex::Real compute_dt(const amrex::Geometry& geom, const MultiFab& state,
 
 void deposit_to_mesh(const FlavoredNeutrinoContainer& neutrinos,
                      amrex::MultiFab& state, const amrex::Geometry& geom,
-                     const TestParams* parms);
+                     const TestParams* parms, bool plot_output_required);
 
 void interpolate_hydro_to_particles(FlavoredNeutrinoContainer& neutrinos,
                                     const amrex::MultiFab& state,
