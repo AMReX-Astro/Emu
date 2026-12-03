@@ -744,9 +744,8 @@ void deposit_to_mesh(const FlavoredNeutrinoContainer& neutrinos,
     if (parms->deposit_method == 0) {
         deposit_to_mesh_atomic(neutrinos, state, geom, parms);
     } else if (parms->deposit_method == 1) {
-        const bool deposit_moments =
-            parms->attenuation_hamiltonians > 0.0 ||
-            force_deposit_neutrino_moments;
+        const bool deposit_moments = parms->attenuation_hamiltonians > 0.0 ||
+                                     force_deposit_neutrino_moments;
         if (deposit_moments) {
             deposit_to_mesh_cell(neutrinos, state, geom, parms);
         }

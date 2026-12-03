@@ -276,8 +276,8 @@ void evolve_flavor(const TestParams* parms) {
     TimeIntegrator<FlavoredNeutrinoContainer> integrator(neutrinos_old);
 
     auto plot_output_required_at_step = [&](int step) {
-        const bool write_plotfile = parms->write_plot_every > 0 &&
-                                    step % parms->write_plot_every == 0;
+        const bool write_plotfile =
+            parms->write_plot_every > 0 && step % parms->write_plot_every == 0;
         const bool write_plot_particles =
             parms->write_plot_particles_every > 0 &&
             step % parms->write_plot_particles_every == 0;
@@ -367,7 +367,8 @@ void evolve_flavor(const TestParams* parms) {
 
         // Grid moments are not deposited when attenuation_hamiltonians is 0
         // and this step writes no plotfile, so the reduction would be stale.
-        const bool plot_output_required = plot_output_required_at_step(step + 1);
+        const bool plot_output_required =
+            plot_output_required_at_step(step + 1);
         if (parms->attenuation_hamiltonians != 0.0 || plot_output_required) {
             rd.WriteReducedData0D(geom, state, neutrinos, time, step + 1,
                                   integrator.get_previous_time_step(),
