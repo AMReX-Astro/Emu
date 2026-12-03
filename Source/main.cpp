@@ -241,6 +241,11 @@ void evolve_flavor(const TestParams* parms) {
     } else {
         // Initialize old particles
         neutrinos_old.InitParticles(parms);
+        if (parms->analytic_initial_conditions > 0) {
+            // Occupations come from the analytic n(x) profile, not from the
+            // particle file
+            neutrinos_old.ApplyAnalyticInitialConditions(parms);
+        }
         neutrinos_old.ApplyPerturbations(parms);
     }
 
