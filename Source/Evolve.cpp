@@ -738,13 +738,15 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
 
 void deposit_to_mesh(const FlavoredNeutrinoContainer& neutrinos,
                      MultiFab& state, const Geometry& geom,
-                     const TestParams* parms, bool plot_output_required) {
+                     const TestParams* parms,
+                     bool force_deposit_neutrino_moments) {
     BL_PROFILE("deposit_to_mesh()");
     if (parms->deposit_method == 0) {
         deposit_to_mesh_atomic(neutrinos, state, geom, parms);
     } else if (parms->deposit_method == 1) {
         const bool deposit_moments =
-            parms->attenuation_hamiltonians > 0.0 || plot_output_required;
+            parms->attenuation_hamiltonians > 0.0 ||
+            force_deposit_neutrino_moments;
         if (deposit_moments) {
             deposit_to_mesh_cell(neutrinos, state, geom, parms);
         }
