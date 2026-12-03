@@ -260,7 +260,7 @@ void evolve_flavor(const TestParams* parms) {
     interpolate_hydro_to_particles(neutrinos_old, state, geom);
 
     // Deposit particles to grid
-    deposit_to_mesh(neutrinos_old, state, geom, parms);
+    deposit_to_mesh(neutrinos_old, state, geom, parms, !parms->do_restart);
 
     // Write plotfile after initialization
     DataReducer rd;
@@ -274,6 +274,17 @@ void evolve_flavor(const TestParams* parms) {
     }
 
     TimeIntegrator<FlavoredNeutrinoContainer> integrator(neutrinos_old);
+
+    auto plot_output_required_at_step = [&](int step) {
+        const bool write_plotfile =
+            parms->write_plot_every > 0 && step % parms->write_plot_every == 0;
+        const bool write_plot_particles =
+            parms->write_plot_particles_every > 0 &&
+            step % parms->write_plot_particles_every == 0;
+        return write_plotfile || write_plot_particles;
+    };
+
+    int step = initial_step;
 
     // Create a RHS source function we will integrate
     auto source_fun = [&](FlavoredNeutrinoContainer& neutrinos_rhs,
@@ -293,7 +304,8 @@ void evolve_flavor(const TestParams* parms) {
         interpolate_hydro_to_particles(neutrinos, state, geom);
 
         // Step 1: Deposit Particle Data to Mesh & fill domain boundaries/ghost cells
-        deposit_to_mesh(neutrinos, state, geom, parms);
+        deposit_to_mesh(neutrinos, state, geom, parms,
+                        plot_output_required_at_step(step + 1));
         {
             BL_PROFILE("Emu::RHS::fill_boundaries()");
             state.FillBoundary(geom.periodicity());
@@ -319,7 +331,6 @@ void evolve_flavor(const TestParams* parms) {
     };
 
     // Create a function to call after every integrator timestep.
-    int step = initial_step;
     auto post_timestep_fun = [&](FlavoredNeutrinoContainer& neutrinos,
                                  amrex::Real time) {
         /* Post-timestep function. The integrator new-time data is the latest data available. */
@@ -354,20 +365,24 @@ void evolve_flavor(const TestParams* parms) {
         // since Redistribute() applies periodic boundary conditions.
         neutrinos.SyncLocation(Sync::PositionToCoordinate);
 
-        rd.WriteReducedData0D(geom, state, neutrinos, time, step + 1,
-                              integrator.get_previous_time_step(),
-                              integrator.get_scaled_error());
+        // Grid moments are not deposited when attenuation_hamiltonians is 0
+        // and this step writes no plotfile, so the reduction would be stale.
+        const bool plot_output_required =
+            plot_output_required_at_step(step + 1);
+        if (parms->attenuation_hamiltonians != 0.0 || plot_output_required) {
+            rd.WriteReducedData0D(geom, state, neutrinos, time, step + 1,
+                                  integrator.get_previous_time_step(),
+                                  integrator.get_scaled_error());
+        }
 
         run_fom += neutrinos.TotalNumberOfParticles();
 
         // Write the Mesh Data to Plotfile if required
-        bool write_plotfile = parms->write_plot_every > 0 &&
-                              (step + 1) % parms->write_plot_every == 0;
-        bool write_plot_particles =
-            parms->write_plot_particles_every > 0 &&
-            (step + 1) % parms->write_plot_particles_every == 0;
-        if (write_plotfile || write_plot_particles) {
+        if (plot_output_required) {
             // Only include the Particle Data if write_plot_particles_every is satisfied
+            const bool write_plot_particles =
+                parms->write_plot_particles_every > 0 &&
+                (step + 1) % parms->write_plot_particles_every == 0;
             WritePlotFile(state, neutrinos, geom, time, step + 1,
                           write_plot_particles);
         }

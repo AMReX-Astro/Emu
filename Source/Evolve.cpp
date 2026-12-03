@@ -479,8 +479,10 @@ void interpolate_hydro_to_particles(FlavoredNeutrinoContainer& neutrinos,
 // built from. AoS is correct format here so the deposition
 // loop streams a particle's whole slice in a single burst
 struct ParticleGeometry {
-    amrex::Real shape[3][stencil_width];  // [x/y/z][stencil offset]
-    amrex::Real phat[3];                  // momentum direction, |phat| = 1
+    // [x/y/z][stencil offset] raw weights
+    amrex::Real shape[3][stencil_width];
+    // tetrad momentum direction at the particle
+    amrex::Real phat[3];
 };
 
 static_assert(sizeof(ParticleGeometry) == 12 * sizeof(amrex::Real),
@@ -500,10 +502,8 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         parms->particle_sort_method == 1,
         "deposit_method=1 expects particle_sort_method=1 (sort by cell)");
 
-    // Get the cell volume, spacing, and domain size
     const auto p_lo = geom.ProbLoArray();
     const auto dxi = geom.InvCellSizeArray();
-    const Real inv_cell_volume = dxi[0] * dxi[1] * dxi[2];
     const Box& domain = geom.Domain();
 
     // Create an alias of the MultiFab so we only erase what the neutrinos set
@@ -590,7 +590,9 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         // stored in bin order so the component loop streams it contiguously.
         // Shape factors are rebased onto the particle's own cell -- entry j is
         // the weight for cell (home + j - 1), zero outside the stencil -- which
-        // keeps the accumulation loop branch-free. inv_cell_volume is folded in.
+        // keeps the accumulation loop branch-free. Weights stay raw; the
+        // destination-cell metric volume is applied in the gather. phat is the
+        // Cartesian direction projected onto the local orthonormal tetrad.
         amrex::Gpu::DeviceVector<ParticleGeometry> geometry_storage(
             num_particles);
         ParticleGeometry* geometry = geometry_storage.dataPtr();
@@ -622,7 +624,7 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                     const int index_k = cell_k - shape_k.first();
                     particle_geometry.shape[0][s] =
                         (index_i >= 0 && index_i <= shape_order_i)
-                            ? shape_i(cell_i) * inv_cell_volume
+                            ? shape_i(cell_i)
                             : 0.0;
                     particle_geometry.shape[1][s] =
                         (index_j >= 0 && index_j <= shape_order_j)
@@ -635,9 +637,15 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 }
 
                 const amrex::Real inv_pupt = 1.0 / p.rdata(PIdx::pupt);
-                particle_geometry.phat[0] = p.rdata(PIdx::pupx) * inv_pupt;
-                particle_geometry.phat[1] = p.rdata(PIdx::pupy) * inv_pupt;
-                particle_geometry.phat[2] = p.rdata(PIdx::pupz) * inv_pupt;
+                const FourVec ph_old = {1.0, p.rdata(PIdx::pupx) * inv_pupt,
+                                        p.rdata(PIdx::pupy) * inv_pupt,
+                                        p.rdata(PIdx::pupz) * inv_pupt};
+                ActiveMetric metric;
+                const FourVec ph_new =
+                    metric.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2));
+                particle_geometry.phat[0] = ph_new[1];
+                particle_geometry.phat[1] = ph_new[2];
+                particle_geometry.phat[2] = ph_new[3];
             });
         }
 
@@ -669,6 +677,21 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
             const int particle_component_index =
                 PIdx::N00_Re + nunubar * comps_per_block + flavor_comp;
 
+            amrex::Real inv_vol[stencil_width][stencil_width][stencil_width];
+            ActiveMetric metric;
+            for (int sk = 0; sk < stencil_width; ++sk) {
+                for (int sj = 0; sj < stencil_width; ++sj) {
+                    for (int si = 0; si < stencil_width; ++si) {
+                        amrex::GpuArray<amrex::Real, 3> lo{}, hi{};
+                        cell_bounds(home_i + si - 1, home_j + sj - 1,
+                                    home_k + sk - 1, p_lo, dxi, lo, hi);
+                        const amrex::Real V_cell = metric.vol(
+                            lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+                        inv_vol[sk][sj][si] = 1.0 / V_cell;
+                    }
+                }
+            }
+
             StencilSums<stencil_width> sums;
 
             for (int sorted_index = particle_begin; sorted_index < particle_end;
@@ -694,7 +717,7 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                         for (int si = 0; si < stencil_width; ++si) {
                             sums.value[sk][sj][si] +=
                                 weight_jk * particle_geometry.shape[0][si] *
-                                value;
+                                value * inv_vol[sk][sj][si];
                         }
                     }
                 }
@@ -715,13 +738,20 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
 
 void deposit_to_mesh(const FlavoredNeutrinoContainer& neutrinos,
                      MultiFab& state, const Geometry& geom,
-                     const TestParams* parms) {
+                     const TestParams* parms,
+                     bool force_deposit_neutrino_moments) {
     BL_PROFILE("deposit_to_mesh()");
     if (parms->deposit_method == 0) {
         deposit_to_mesh_atomic(neutrinos, state, geom, parms);
     } else if (parms->deposit_method == 1) {
-        deposit_to_mesh_cell(neutrinos, state, geom, parms);
-        deposit_scattering_to_mesh_cell(neutrinos, state, geom, parms);
+        const bool deposit_moments = parms->attenuation_hamiltonians > 0.0 ||
+                                     force_deposit_neutrino_moments;
+        if (deposit_moments) {
+            deposit_to_mesh_cell(neutrinos, state, geom, parms);
+        }
+        if (parms->attenuation_scattering_opacity > 0.0) {
+            deposit_scattering_to_mesh_cell(neutrinos, state, geom, parms);
+        }
     } else {
         // Deposit both ways and compare the field itself, before the time
         // integration amplifies any difference.
