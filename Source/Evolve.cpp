@@ -4,6 +4,7 @@
 #include "Constants.H"
 #include "FlavoredNeutrinoContainer.H"
 #include "ParticleInterpolator.H"
+#include "ScatteringDeposit.H"
 
 #include "EosTable.H"
 #include "EosTableFunctions.H"
@@ -503,116 +504,15 @@ void interpolate_hydro_to_particles(FlavoredNeutrinoContainer& neutrinos,
         });
 }
 
-// Which directions a moment block is odd in under reflection. Bit d is set iff
-// block m carries an odd number of phat_d factors, in GIdx block order
-// N, Fx, Fy, Fz[, Pxx, Pxy, Pxz, Pyy, Pyz, Pzz]. A reflection across a face
-// Each moment's weight is a product of at most two phat components: N is 1, F_d
-// is phat[d], and P_ab is phat[a]*phat[b]. Rather than store all of these per
-// particle, store phat itself and form the product in the deposition loop -- one
-// multiply, against 7 fewer doubles per particle at NUM_MOMENTS=3.
-struct MomentDirections {
-    int a, b;  // index into phat; -1 contributes a factor of 1
-};
-
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE constexpr MomentDirections
-moment_phat_directions(int moment) {
-    return (moment == 1)   ? MomentDirections{0, -1}    // Fx
-           : (moment == 2) ? MomentDirections{1, -1}    // Fy
-           : (moment == 3) ? MomentDirections{2, -1}    // Fz
-           : (moment == 4) ? MomentDirections{0, 0}     // Pxx
-           : (moment == 5) ? MomentDirections{0, 1}     // Pxy
-           : (moment == 6) ? MomentDirections{0, 2}     // Pxz
-           : (moment == 7) ? MomentDirections{1, 1}     // Pyy
-           : (moment == 8) ? MomentDirections{1, 2}     // Pyz
-           : (moment == 9) ? MomentDirections{2, 2}     // Pzz
-                           : MomentDirections{-1, -1};  // N
-}
-
-// normal to d negates phat_d, so a moment flips sign iff d appears an odd
-// number of times among the phat factors that build it.
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE constexpr bool moment_flips(int moment,
-                                                                     int d) {
-    const MomentDirections dirs = moment_phat_directions(moment);
-    return (dirs.a == d) ^ (dirs.b == d);
-}
-
-static_assert(!moment_flips(0, 0), "N is a scalar");
-static_assert(moment_flips(1, 0) && !moment_flips(1, 1), "Fx flips only in x");
-static_assert(!moment_flips(4, 0), "Pxx has two x factors, which cancel");
-static_assert(moment_flips(5, 0) && moment_flips(5, 1) && !moment_flips(5, 2),
-              "Pxy flips in x and in y, but not in z");
-
-// Accumulators for one grid component's deposition stencil, zeroed on
-// construction. Declare these inside the component loop: they are written 27x
-// per particle, and giving them the enclosing StencilCache's lifetime demotes
-// them from registers to the thread's stack frame (+27 doubles) for ~2.5%.
-template <int Width>
-struct StencilSums {
-    amrex::Real value[Width][Width][Width];
-
-    AMREX_GPU_DEVICE AMREX_FORCE_INLINE StencilSums() {
-        for (int sk = 0; sk < Width; ++sk)
-            for (int sj = 0; sj < Width; ++sj)
-                for (int si = 0; si < Width; ++si) value[sk][sj][si] = 0.0;
-    }
-};
-
-// Add every nonzero accumulator into the grid, resolving each stencil offset's
-// destination and reflection sign on the fly. These were once precomputed per
-// cell and reused by every grid component; now that a thread owns a single
-// component there is nothing to reuse, and a stored table would cost 432 bytes
-// of per-thread scratch for one use. Resolving inline also means only this
-// thread's own moment is tested for a sign flip, rather than all of them.
-template <int Width, typename Array4Type>
-AMREX_GPU_DEVICE AMREX_FORCE_INLINE void flush_stencil(
-    StencilSums<Width> sums, const Array4Type& fabarr, int grid_comp,
-    int moment, int home_i, int home_j, int home_k,
-    const amrex::GpuArray<int, 3>& domain_lo,
-    const amrex::GpuArray<int, 3>& domain_hi,
-    const amrex::GpuArray<int, 3>& reflect_lo,
-    const amrex::GpuArray<int, 3>& reflect_hi) {
-    for (int sk = 0; sk < Width; ++sk) {
-        for (int sj = 0; sj < Width; ++sj) {
-            for (int si = 0; si < Width; ++si) {
-                const amrex::Real value = sums.value[sk][sj][si];
-                if (value == 0.0) continue;
-
-                // Fold offsets that land outside a reflecting face back into
-                // the domain, flipping the sign once per reflected direction
-                // this moment is odd in.
-                int ijk[3] = {home_i + si - 1, home_j + sj - 1,
-                              home_k + sk - 1};
-                bool flip = false;
-                for (int d = 0; d < 3; ++d) {
-                    if (reflect_lo[d] && ijk[d] < domain_lo[d]) {
-                        ijk[d] = 2 * domain_lo[d] - 1 - ijk[d];
-                        flip ^= moment_flips(moment, d);
-                    } else if (reflect_hi[d] && ijk[d] > domain_hi[d]) {
-                        ijk[d] = 2 * domain_hi[d] + 1 - ijk[d];
-                        flip ^= moment_flips(moment, d);
-                    }
-                }
-
-                amrex::HostDevice::Atomic::Add(
-                    &fabarr(ijk[0], ijk[1], ijk[2], grid_comp),
-                    flip ? -value : value);
-            }
-        }
-    }
-}
-
-// Width of the deposition stencil in each direction.
-static_assert(SHAPE_FACTOR_ORDER <= 2,
-              "ParticleInterpolator implements orders 0-2 only");
-constexpr int stencil_width = 3;
-
 // One particle's precomputed geometry: the shape factors rebased onto the
 // particle's home cell plus the unit momentum direction every moment weight is
 // built from. AoS is correct format here so the deposition
 // loop streams a particle's whole slice in a single burst
 struct ParticleGeometry {
-    amrex::Real shape[3][stencil_width];  // [x/y/z][stencil offset]
-    amrex::Real phat[3];                  // momentum direction, |phat| = 1
+    // [x/y/z][stencil offset] raw weights
+    amrex::Real shape[3][stencil_width];
+    // tetrad momentum direction at the particle
+    amrex::Real phat[3];
 };
 
 static_assert(sizeof(ParticleGeometry) == 12 * sizeof(amrex::Real),
@@ -632,10 +532,8 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         parms->particle_sort_method == 1,
         "deposit_method=1 expects particle_sort_method=1 (sort by cell)");
 
-    // Get the cell volume, spacing, and domain size
     const auto p_lo = geom.ProbLoArray();
     const auto dxi = geom.InvCellSizeArray();
-    const Real inv_cell_volume = dxi[0] * dxi[1] * dxi[2];
     const Box& domain = geom.Domain();
 
     // Create an alias of the MultiFab so we only erase what the neutrinos set
@@ -724,7 +622,9 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         // stored in bin order so the component loop streams it contiguously.
         // Shape factors are rebased onto the particle's own cell -- entry j is
         // the weight for cell (home + j - 1), zero outside the stencil -- which
-        // keeps the accumulation loop branch-free. inv_cell_volume is folded in.
+        // keeps the accumulation loop branch-free. Weights stay raw; the
+        // destination-cell metric volume is applied in the gather. phat is the
+        // Cartesian direction projected onto the local orthonormal tetrad.
         amrex::Gpu::DeviceVector<ParticleGeometry> geometry_storage(
             num_particles);
         ParticleGeometry* geometry = geometry_storage.dataPtr();
@@ -770,7 +670,7 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                     const int index_k = cell_k - shape_k.first();
                     particle_geometry.shape[0][s] =
                         (index_i >= 0 && index_i <= shape_order_i)
-                            ? shape_i(cell_i) * inv_cell_volume
+                            ? shape_i(cell_i)
                             : 0.0;
                     particle_geometry.shape[1][s] =
                         (index_j >= 0 && index_j <= shape_order_j)
@@ -783,9 +683,15 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 }
 
                 const amrex::Real inv_pupt = 1.0 / p.rdata(PIdx::pupt);
-                particle_geometry.phat[0] = p.rdata(PIdx::pupx) * inv_pupt;
-                particle_geometry.phat[1] = p.rdata(PIdx::pupy) * inv_pupt;
-                particle_geometry.phat[2] = p.rdata(PIdx::pupz) * inv_pupt;
+                const FourVec ph_old = {1.0, p.rdata(PIdx::pupx) * inv_pupt,
+                                        p.rdata(PIdx::pupy) * inv_pupt,
+                                        p.rdata(PIdx::pupz) * inv_pupt};
+                ActiveMetric metric;
+                const FourVec ph_new =
+                    metric.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2));
+                particle_geometry.phat[0] = ph_new[1];
+                particle_geometry.phat[1] = ph_new[2];
+                particle_geometry.phat[2] = ph_new[3];
             });
         }
 
@@ -817,6 +723,21 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
             const int particle_component_index =
                 PIdx::N00_Re + nunubar * comps_per_block + flavor_comp;
 
+            amrex::Real inv_vol[stencil_width][stencil_width][stencil_width];
+            ActiveMetric metric;
+            for (int sk = 0; sk < stencil_width; ++sk) {
+                for (int sj = 0; sj < stencil_width; ++sj) {
+                    for (int si = 0; si < stencil_width; ++si) {
+                        amrex::GpuArray<amrex::Real, 3> lo{}, hi{};
+                        cell_bounds(home_i + si - 1, home_j + sj - 1,
+                                    home_k + sk - 1, p_lo, dxi, lo, hi);
+                        const amrex::Real V_cell = metric.vol(
+                            lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+                        inv_vol[sk][sj][si] = 1.0 / V_cell;
+                    }
+                }
+            }
+
             StencilSums<stencil_width> sums;
 
             for (int sorted_index = particle_begin; sorted_index < particle_end;
@@ -842,7 +763,7 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                         for (int si = 0; si < stencil_width; ++si) {
                             sums.value[sk][sj][si] +=
                                 weight_jk * particle_geometry.shape[0][si] *
-                                value;
+                                value * inv_vol[sk][sj][si];
                         }
                     }
                 }
@@ -863,12 +784,20 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
 
 void deposit_to_mesh(const FlavoredNeutrinoContainer& neutrinos,
                      MultiFab& state, const Geometry& geom,
-                     const TestParams* parms) {
+                     const TestParams* parms,
+                     bool force_deposit_neutrino_moments) {
     BL_PROFILE("deposit_to_mesh()");
     if (parms->deposit_method == 0) {
         deposit_to_mesh_atomic(neutrinos, state, geom, parms);
     } else if (parms->deposit_method == 1) {
-        deposit_to_mesh_cell(neutrinos, state, geom, parms);
+        const bool deposit_moments = parms->attenuation_hamiltonians > 0.0 ||
+                                     force_deposit_neutrino_moments;
+        if (deposit_moments) {
+            deposit_to_mesh_cell(neutrinos, state, geom, parms);
+        }
+        if (parms->attenuation_scattering_opacity > 0.0) {
+            deposit_scattering_to_mesh_cell(neutrinos, state, geom, parms);
+        }
     } else {
         // Deposit both ways and compare the field itself, before the time
         // integration amplifies any difference.
@@ -878,6 +807,7 @@ void deposit_to_mesh(const FlavoredNeutrinoContainer& neutrinos,
         MultiFab::Copy(ref, state, GIdx::N00_Re, 0, nc, 0);
 
         deposit_to_mesh_cell(neutrinos, state, geom, parms);
+        deposit_scattering_to_mesh_cell(neutrinos, state, geom, parms);
         MultiFab cur(state.boxArray(), state.DistributionMap(), nc, 0);
         MultiFab::Copy(cur, state, GIdx::N00_Re, 0, nc, 0);
         MultiFab::Subtract(cur, ref, 0, 0, nc, 0);
@@ -889,7 +819,8 @@ void deposit_to_mesh(const FlavoredNeutrinoContainer& neutrinos,
             if (dn > 1.0e-11 * std::max(rn, 1.0e-100)) {
                 if (nbad < 6)
                     amrex::Print()
-                        << "  DEPOSIT MISMATCH comp " << c
+                        << "  DEPOSIT MISMATCH comp " << c << " ("
+                        << GIdx::names[c + GIdx::N00_Re] << ")"
                         << "  norm0(diff)=" << dn << "  norm0(ref)=" << rn
                         << "  rel=" << dn / std::max(rn, 1.0e-100) << "\n";
                 ++nbad;
