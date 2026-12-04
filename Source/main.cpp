@@ -382,6 +382,11 @@ void evolve_flavor(const TestParams* parms) {
             rd.WriteReducedData0D(geom, state, neutrinos, time, step + 1,
                                   integrator.get_previous_time_step(),
                                   integrator.get_scaled_error());
+        } else {
+            // Keep a light per-step heartbeat when the full reduction is skipped.
+            amrex::Print() << "step=" << (step + 1) << ", time=" << time
+                           << ", dt=" << integrator.get_previous_time_step()
+                           << std::endl;
         }
 
         run_fom += neutrinos.TotalNumberOfParticles();
