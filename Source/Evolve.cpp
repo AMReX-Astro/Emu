@@ -651,6 +651,25 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
 
         auto fabarr = deposit_state[pti].array();
 
+        // One 3x3x3 inverse-volume table per source cell, reused by every
+        // grid component. Volumes do not depend on the component.
+        amrex::Gpu::DeviceVector<amrex::Real> inv_vol_storage(
+            static_cast<std::size_t>(num_cells) * stencil_inv_vol_stride);
+        amrex::Real* inv_vol_table = inv_vol_storage.dataPtr();
+        {
+            BL_PROFILE("deposit_to_mesh_cell::inv_vol");
+            amrex::ParallelFor(num_cells, [=] AMREX_GPU_DEVICE(int cell_index) {
+                const int home_i = box_lo.x + (cell_index % box_len.x);
+                const int home_j =
+                    box_lo.y + ((cell_index / box_len.x) % box_len.y);
+                const int home_k =
+                    box_lo.z + (cell_index / (box_len.x * box_len.y));
+                fill_stencil_inv_vol(
+                    inv_vol_table + cell_index * stencil_inv_vol_stride, home_i,
+                    home_j, home_k, p_lo, dxi);
+            });
+        }
+
         BL_PROFILE_VAR("deposit_to_mesh_cell::gather", blp_gather);
         // One thread per (cell, grid component), component on the fast axis so
         // that the lanes of a warp are different components of the same cell
@@ -676,21 +695,8 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
             const int nunubar = block - 2 * moment;
             const int particle_component_index =
                 PIdx::N00_Re + nunubar * comps_per_block + flavor_comp;
-
-            amrex::Real inv_vol[stencil_width][stencil_width][stencil_width];
-            ActiveMetric metric;
-            for (int sk = 0; sk < stencil_width; ++sk) {
-                for (int sj = 0; sj < stencil_width; ++sj) {
-                    for (int si = 0; si < stencil_width; ++si) {
-                        amrex::GpuArray<amrex::Real, 3> lo{}, hi{};
-                        cell_bounds(home_i + si - 1, home_j + sj - 1,
-                                    home_k + sk - 1, p_lo, dxi, lo, hi);
-                        const amrex::Real V_cell = metric.vol(
-                            lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
-                        inv_vol[sk][sj][si] = 1.0 / V_cell;
-                    }
-                }
-            }
+            const amrex::Real* inv_vol =
+                inv_vol_table + cell_index * stencil_inv_vol_stride;
 
             StencilSums<stencil_width> sums;
 
@@ -717,7 +723,7 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                         for (int si = 0; si < stencil_width; ++si) {
                             sums.value[sk][sj][si] +=
                                 weight_jk * particle_geometry.shape[0][si] *
-                                value * inv_vol[sk][sj][si];
+                                value * inv_vol[stencil_node_index(si, sj, sk)];
                         }
                     }
                 }

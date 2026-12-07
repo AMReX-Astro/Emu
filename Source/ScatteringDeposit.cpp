@@ -227,6 +227,26 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         constexpr int n_scat_per_energy = GIdx::n_c_in_scat_per_energy;
         constexpr int n_scat_flavor = GIdx::n_c_in_scat_flavor;
         const int num_cell_scat_comps = num_cells * n_scat_comps;
+
+        // One 3x3x3 inverse-volume table per source cell, reused by every
+        // scattering component. Volumes do not depend on the component.
+        amrex::Gpu::DeviceVector<amrex::Real> inv_vol_storage(
+            static_cast<std::size_t>(num_cells) * stencil_inv_vol_stride);
+        amrex::Real* inv_vol_table = inv_vol_storage.dataPtr();
+        {
+            BL_PROFILE("deposit_scattering_to_mesh_cell::inv_vol");
+            amrex::ParallelFor(num_cells, [=] AMREX_GPU_DEVICE(int cell_index) {
+                const int home_i = box_lo.x + (cell_index % box_len.x);
+                const int home_j =
+                    box_lo.y + ((cell_index / box_len.x) % box_len.y);
+                const int home_k =
+                    box_lo.z + (cell_index / (box_len.x * box_len.y));
+                fill_stencil_inv_vol(
+                    inv_vol_table + cell_index * stencil_inv_vol_stride, home_i,
+                    home_j, home_k, p_lo, dxi);
+            });
+        }
+
         BL_PROFILE_VAR("deposit_scattering_to_mesh_cell::gather",
                        blp_gather_scat);
         amrex::ParallelFor(num_cell_scat_comps, [=] AMREX_GPU_DEVICE(int task) {
@@ -257,21 +277,8 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 box_lo.y + ((cell_index / box_len.x) % box_len.y);
             const int home_k =
                 box_lo.z + (cell_index / (box_len.x * box_len.y));
-
-            amrex::Real inv_vol[stencil_width][stencil_width][stencil_width];
-            ActiveMetric metric;
-            for (int sk = 0; sk < stencil_width; ++sk) {
-                for (int sj = 0; sj < stencil_width; ++sj) {
-                    for (int si = 0; si < stencil_width; ++si) {
-                        amrex::GpuArray<amrex::Real, 3> lo{}, hi{};
-                        cell_bounds(home_i + si - 1, home_j + sj - 1,
-                                    home_k + sk - 1, p_lo, dxi, lo, hi);
-                        const amrex::Real V_cell = metric.vol(
-                            lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
-                        inv_vol[sk][sj][si] = 1.0 / V_cell;
-                    }
-                }
-            }
+            const amrex::Real* inv_vol =
+                inv_vol_table + cell_index * stencil_inv_vol_stride;
 
             const int particle_component_index =
                 PIdx::N00_Re + nunubar * comps_per_block + herm_comp;
@@ -303,7 +310,7 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                             sums.value[sk][sj][si] +=
                                 weight_jk *
                                 particle_scattering.shape_raw[0][si] * value *
-                                inv_vol[sk][sj][si];
+                                inv_vol[stencil_node_index(si, sj, sk)];
                         }
                     }
                 }

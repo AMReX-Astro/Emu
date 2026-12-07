@@ -8,6 +8,7 @@
 #include <AMReX_REAL.H>
 
 #include "FlavoredNeutrinoContainer.H"
+#include "Metric.H"
 
 // Which directions a moment block is odd in under reflection. Bit d is set iff
 // block m carries an odd number of phat_d factors, in GIdx block order
@@ -111,6 +112,36 @@ AMREX_GPU_DEVICE AMREX_FORCE_INLINE void flush_stencil(
 static_assert(SHAPE_FACTOR_ORDER <= 2,
               "ParticleInterpolator implements orders 0-2 only");
 inline constexpr int stencil_width = 3;
+inline constexpr int stencil_inv_vol_stride =
+    stencil_width * stencil_width * stencil_width;
+
+// Flat index of stencil node (si, sj, sk) inside one source cell's inv_vol table.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE constexpr int stencil_node_index(
+    int si, int sj, int sk) {
+    return (sk * stencil_width + sj) * stencil_width + si;
+}
+
+// Inverse metric volume of each destination stencil node around one source cell.
+// The table depends only on that cell, so both deposits fill it once and every
+// component reuses it.
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE void fill_stencil_inv_vol(
+    amrex::Real* dst, int home_i, int home_j, int home_k,
+    const amrex::GpuArray<amrex::Real, 3>& p_lo,
+    const amrex::GpuArray<amrex::Real, 3>& dxi) {
+    ActiveMetric metric;
+    for (int sk = 0; sk < stencil_width; ++sk) {
+        for (int sj = 0; sj < stencil_width; ++sj) {
+            for (int si = 0; si < stencil_width; ++si) {
+                amrex::GpuArray<amrex::Real, 3> lo{}, hi{};
+                cell_bounds(home_i + si - 1, home_j + sj - 1, home_k + sk - 1,
+                            p_lo, dxi, lo, hi);
+                const amrex::Real V_cell =
+                    metric.vol(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+                dst[stencil_node_index(si, sj, sk)] = 1.0 / V_cell;
+            }
+        }
+    }
+}
 
 // Isotropic in-scattering deposit for the cell-parallel path. Zeros the
 // C_in_scat alias always. Accumulates and SumBoundary's that alias only when
