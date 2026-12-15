@@ -105,7 +105,8 @@ int main() {
     const FourVec X1 = metric1.pos_conv(p);
     const FourVec V1 = {p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                         p.rdata(PIdx::pupy), p.rdata(PIdx::pupz)};
-    const FourVec Vt1 = metric1.tetrad_conv(V1, X1[1], X1[2], X1[3]);
+    const FourVec Vt1 = metric1.tetrad_conv(V1, X1[1], X1[2], X1[3], 
+                        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
 
     assert(std::abs(Vt1[0] - 3.0) < tol);
     assert(std::abs(Vt1[1] - 2.0) < tol);
@@ -157,7 +158,8 @@ int main() {
     const FourVec X2 = metric2.pos_conv(p);
     const FourVec V2 = {p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                         p.rdata(PIdx::pupy), p.rdata(PIdx::pupz)};
-    const FourVec Vt2 = metric2.tetrad_conv(V2, X2[1], X2[2], X2[3]);
+    const FourVec Vt2 = metric2.tetrad_conv(V2, X2[1], X2[2], X2[3],
+                        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
 
     assert(std::abs(Vt2[0] - 3.0) < tol);        //time untouched
     assert(std::abs(Vt2[1] - 2.2274141) < tol);  //p_s
@@ -212,7 +214,8 @@ int main() {
     const FourVec X3 = metric3.pos_conv(p);
     const FourVec V3 = {p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                         p.rdata(PIdx::pupy), p.rdata(PIdx::pupz)};
-    const FourVec Vt3 = metric3.tetrad_conv(V3, X3[1], X3[2], X3[3]);
+    const FourVec Vt3 = metric3.tetrad_conv(V3, X3[1], X3[2], X3[3],
+                        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
 
     assert(std::abs(Vt3[0] - 3.0) < tol);        //time untouched
     assert(std::abs(Vt3[1] - 2.9925280) < tol);  //p_r

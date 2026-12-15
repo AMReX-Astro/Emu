@@ -34,6 +34,31 @@ AMREX_GPU_DEVICE AMREX_GPU_HOST inline void cell_bounds(
           p_lo[2] + (k + 1) / dxi[2]};
 }
 
+// Rotation of a vector V by a matrix R: V' = R V
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec mat_vec(const Mat4& R, const FourVec& V) {
+    FourVec out{};
+    for (int mu = 0; mu < 4; mu++)
+        for (int nu = 0; nu < 4; nu++) out[mu] += R[mu][nu] * V[nu];
+    return out;
+}
+// Inverse rotation of a vector V' by a matrix R^T: V' = R^T V'
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec mat_T_vec(const Mat4& R, const FourVec& V) {
+    FourVec out{};
+    for (int mu = 0; mu < 4; mu++)
+        for (int nu = 0; nu < 4; nu++) out[mu] += R[nu][mu] * V[nu];
+    return out;
+}
+// Lorentz boost of orthonormal components V by 3-velocity v (units of c),
+// v and V's spatial part in the same orthonormal basis. 
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec boost(const FourVec& V, const amrex::Real v[3]) {
+    const amrex::Real v2 = v[0]*v[0] + v[1]*v[1] + v[2]*v[2];
+    if (v2 == 0.0) return V;
+    const amrex::Real gamma = 1.0 / std::sqrt(1.0 - v2);
+    const amrex::Real vdotV = v[0]*V[1] + v[1]*V[2] + v[2]*V[3];
+    const amrex::Real c = (gamma - 1.0) * vdotV / v2 - gamma * V[0];
+    return {gamma * (V[0] - vdotV), V[1] + c*v[0], V[2] + c*v[1], V[3] + c*v[2]};
+}
+
 //abstract base class- Metric
 
 class Metric {
@@ -66,11 +91,26 @@ class Metric {
     AMREX_GPU_DEVICE AMREX_GPU_HOST virtual Mat4 jacobian_inv(
         const EParticle& p) const = 0;
 
-    //Rotate a cartesian 4-vector into the local orthonormal (tetrad) basis at
-    //mesh coordinates (x1,x2,x3): V^{a_hat} = R[a][j] * V^j.
+    // Coordinate 4-vector (Cartesian components) -> orthonormal components of the
+    // Eulerian observer, along the mesh's orthonormal axes.
+    // Flat spacetime: the mesh rotation R only. Schw* classes override this pair.
+    // x_cart: Cartesian position (cm); unused in flat spacetime.
     AMREX_GPU_DEVICE AMREX_GPU_HOST virtual FourVec tetrad_conv(
-        const FourVec& V, amrex::Real x1, amrex::Real x2,
-        amrex::Real x3) const = 0;
+        const FourVec& V, amrex::Real x1, amrex::Real x2, amrex::Real x3,
+        const amrex::RealVect& x_cart) const {
+        amrex::ignore_unused(x_cart);
+        return mat_vec(tetrad_rotation(x1, x2, x3), V);
+    }
+    // Inverse of tetrad_conv. Flat: R is orthogonal, so R^T.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST virtual FourVec tetrad_conv_inv(
+        const FourVec& Vhat, amrex::Real x1, amrex::Real x2, amrex::Real x3,
+        const amrex::RealVect& x_cart) const {
+        amrex::ignore_unused(x_cart);
+        return mat_T_vec(tetrad_rotation(x1, x2, x3), Vhat);
+    }
+    // Rotation from Cartesian axes to the mesh's orthonormal axes at (x1,x2,x3).
+    AMREX_GPU_DEVICE AMREX_GPU_HOST virtual Mat4 tetrad_rotation(
+        amrex::Real x1, amrex::Real x2, amrex::Real x3) const = 0;
 
     //The metric
     AMREX_GPU_DEVICE AMREX_GPU_HOST virtual Mat4 gmunu(
@@ -224,10 +264,29 @@ class CartesianMetric : public Metric {
         return J;
     }
 
+    // Cartesian mesh axes are already the Cartesian axes: R = identity.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST Mat4
+    tetrad_rotation(amrex::Real x1, amrex::Real x2, amrex::Real x3) const override {
+        amrex::ignore_unused(x1, x2, x3);
+        Mat4 R{};
+        for (int mu = 0; mu < 4; mu++)
+            for (int nu = 0; nu < 4; nu++) R[mu][nu] = (mu == nu) ? 1.0 : 0.0;
+        return R;
+    }
+
+    // Shortcut overrides: skip the identity multiply in cartesian tetrad_conv and tetrad_conv_inv. 
     AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec
-    tetrad_conv(const FourVec& V, amrex::Real x1, amrex::Real x2,
-                amrex::Real x3) const override {
+    tetrad_conv(const FourVec& V, amrex::Real x1, amrex::Real x2, amrex::Real x3,
+                const amrex::RealVect& x_cart) const override {
+        amrex::ignore_unused(x1, x2, x3, x_cart);
         return V;
+    }
+
+    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec
+    tetrad_conv_inv(const FourVec& Vhat, amrex::Real x1, amrex::Real x2, amrex::Real x3,
+                    const amrex::RealVect& x_cart) const override {
+        amrex::ignore_unused(x1, x2, x3, x_cart);
+        return Vhat;
     }
 
     AMREX_GPU_DEVICE AMREX_GPU_HOST Mat4
@@ -245,7 +304,7 @@ class CartesianMetric : public Metric {
 
     AMREX_GPU_DEVICE AMREX_GPU_HOST amrex::Real sqrt_g(
         const amrex::RealVect& pos_mesh) const override {
-        return -1.0;
+        return 1.0;
     }
 
     AMREX_GPU_DEVICE AMREX_GPU_HOST Christoffel
@@ -427,9 +486,11 @@ class CylindricalMetric : public Metric {
         return J;
     }
 
-    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec
-    tetrad_conv(const FourVec& V, amrex::Real x1, amrex::Real x2,
-                amrex::Real x3) const override {
+    // Rows are the mesh unit vectors (rho_hat, phi_hat, z_hat) in Cartesian
+    // components at mesh coordinates (x1,x2,x3) = (rho, phi, z).
+    AMREX_GPU_DEVICE AMREX_GPU_HOST Mat4
+    tetrad_rotation(amrex::Real x1, amrex::Real x2, amrex::Real x3) const override {
+        amrex::ignore_unused(x1, x3);  // depends on phi only
         Mat4 R{};
 
         for (int mu = 0; mu < 4; mu++) {
@@ -445,15 +506,7 @@ class CylindricalMetric : public Metric {
         R[2][2] = std::cos(x2);   //cos(phi)
         R[3][3] = 1.0;
 
-        FourVec V_new{};
-
-        for (int mu = 0; mu < 4; mu++) {
-            for (int nu = 0; nu < 4; nu++) {
-                V_new[mu] += R[mu][nu] * V[nu];
-            }
-        }
-
-        return V_new;
+        return R;
     }
 
     AMREX_GPU_DEVICE AMREX_GPU_HOST Mat4
@@ -473,13 +526,14 @@ class CylindricalMetric : public Metric {
         return g;
     }
 
+    // NOTE: flat classes read pos_mesh as Cartesian (x,y,z); Schw* classes as mesh coords.
     AMREX_GPU_DEVICE AMREX_GPU_HOST amrex::Real sqrt_g(
         const amrex::RealVect& pos_mesh) const override {
         const amrex::Real x = pos_mesh[0];
         const amrex::Real y = pos_mesh[1];
         const amrex::Real r = std::sqrt(x * x + y * y);
 
-        return -(r * r);
+        return r;
     }
 
     AMREX_GPU_DEVICE AMREX_GPU_HOST Christoffel
@@ -694,9 +748,11 @@ class SphericalMetric : public Metric {
         return J;
     }
 
-    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec
-    tetrad_conv(const FourVec& V, amrex::Real x1, amrex::Real x2,
-                amrex::Real x3) const override {
+    // Rows are the mesh unit vectors (r_hat, theta_hat, phi_hat) in Cartesian
+    // components at mesh coordinates (x1,x2,x3) = (r, theta, phi).
+    AMREX_GPU_DEVICE AMREX_GPU_HOST Mat4
+    tetrad_rotation(amrex::Real x1, amrex::Real x2, amrex::Real x3) const override {
+        amrex::ignore_unused(x1);  // depends on theta, phi only
         Mat4 R{};
 
         for (int mu = 0; mu < 4; mu++) {
@@ -717,15 +773,7 @@ class SphericalMetric : public Metric {
         R[3][2] = std::cos(x3);                 //cos(phi)
         R[3][3] = 0.0;                          //
 
-        FourVec V_new{};
-
-        for (int mu = 0; mu < 4; mu++) {
-            for (int nu = 0; nu < 4; nu++) {
-                V_new[mu] += R[mu][nu] * V[nu];
-            }
-        }
-
-        return V_new;
+        return R;
     }
 
     AMREX_GPU_DEVICE AMREX_GPU_HOST Mat4
@@ -747,6 +795,8 @@ class SphericalMetric : public Metric {
         return g;
     }
     // sqrt(-g) = r^2 sin(theta)
+    // NOTE: flat classes read pos_mesh as Cartesian (x,y,z); Schw* classes as mesh coords; 
+    // may want to modify for consistency but leaving as is for now
     AMREX_GPU_DEVICE AMREX_GPU_HOST amrex::Real sqrt_g(
         const amrex::RealVect& pos_mesh) const override {
         const amrex::Real x = pos_mesh[0];

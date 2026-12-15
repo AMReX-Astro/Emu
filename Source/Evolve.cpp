@@ -255,8 +255,11 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
 
             const FourVec ph_old = {1.0, phat[0], phat[1], phat[2]};
             ActiveMetric m;
+            // mesh coords p.pos() pick the rotation; Cartesian rdata(x,y,z) absolute
+            // position, used by curved metrics for r (subtract the BH center)
             const FourVec ph_new =
-                m.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2));
+                m.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2), 
+                amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
             phat[0] = ph_new[1];
             phat[1] = ph_new[2];
             phat[2] = ph_new[3];
@@ -642,7 +645,8 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                                         p.rdata(PIdx::pupz) * inv_pupt};
                 ActiveMetric metric;
                 const FourVec ph_new =
-                    metric.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2));
+                    metric.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2), 
+                    amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
                 particle_geometry.phat[0] = ph_new[1];
                 particle_geometry.phat[1] = ph_new[2];
                 particle_geometry.phat[2] = ph_new[3];
@@ -917,8 +921,10 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
 
             const FourVec ph_old = {1.0, phat[0], phat[1], phat[2]};
             ActiveMetric m;
-            const FourVec ph_new =
-                m.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2));
+            // x, y, z: stage position saved above; rdata(x/y/z) now holds dx/dt 
+            // so for curvilinear coordinates we need to use the local saved positions to compute the tetrad conversion
+            const FourVec ph_new = m.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2),
+                                                 amrex::RealVect(x, y, z));
             phat[0] = ph_new[1];
             phat[1] = ph_new[2];
             phat[2] = ph_new[3];
