@@ -1022,8 +1022,8 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                             sqrt(2.) * PhysConst::GF * vol *
                             sarr(i, j, k, GIdx::rho) * sarr(i, j, k, GIdx::Ye) /
                             PhysConst::Mp * relativistic_correction;
-                        V00_Re += matter_term;
-                        V00_Rebar -= matter_term;
+                        V00_Re += parms->attenuation_matter * matter_term;
+                        V00_Rebar -= parms->attenuation_matter * matter_term;
 
                         // Interpolate C_in_scat for this particle's energy_bin
                         // (0 for IMFP_method 0/1, NuLib group for method 2).

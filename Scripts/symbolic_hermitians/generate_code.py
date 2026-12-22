@@ -232,6 +232,7 @@ if __name__ == "__main__":
             # Inside TestParams::Initialize the mixing parameters are members.
             host.append("Vvac"+index+" = "+expr.replace("parms->","")+";")
             device.append("Real "+name+" = parms->Vvac"+index+"*Vvac_fac;")
+            device.append(name+" *= parms->attenuation_vacuum;")
     write_code(host,   os.path.join(args.emu_home,"Source/generated_files","Parameters.H_Vvac_fill"))
     write_code(device, os.path.join(args.emu_home,"Source/generated_files","Evolve.cpp_Vvac_fill"))
 
@@ -310,8 +311,8 @@ if __name__ == "__main__":
     Vbarexprs = Vbar.header()
 
     for name, vexpr, vbarexpr in zip(Vnames, Vexprs, Vbarexprs):
-        code.append(name       +" += Vfac * ("+vexpr   +");")
-        code.append(name+"bar" +" += Vfac * ("+vbarexpr+");")
+        code.append(name       +" += Vfac * (parms->attenuation_self_interaction * ("+vexpr   +"));")
+        code.append(name+"bar" +" += Vfac * (parms->attenuation_self_interaction * ("+vbarexpr+"));")
         code.append("")
 
     write_code(code, os.path.join(args.emu_home, "Source/generated_files", "Evolve.cpp_interpolate_from_mesh_fill"))
