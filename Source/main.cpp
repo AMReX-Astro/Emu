@@ -16,9 +16,12 @@
     works, and perform publicly and display publicly, and to permit others to do so.
 */
 
+#include <cfenv>
 #include <ctime>
 #include <iostream>
 #include <memory>
+
+#include "hdf5.h"
 
 #include <AMReX.H>
 #include <AMReX_BCRec.H>
@@ -605,6 +608,14 @@ int main(int argc, char* argv[]) {
     // pp.add("amrex.the_device_arena_init_size", 8388608);
 
     amrex::Initialize(argc, argv);
+
+    // HDF5 1.14.3 raises FE_INVALID while probing native float types.
+    {
+        auto prev_fpe = amrex::disableFPExcept(amrex::FPExcept::invalid);
+        H5open();
+        feclearexcept(FE_INVALID);
+        amrex::setFPExcept(prev_fpe);
+    }
 
     MFIter::allowMultipleMFIters(true);
 
