@@ -242,4 +242,73 @@ int main() {
     std::cout << "pphi_tetrad   = " << Vt3[3] << "\n";
 
     metric3.coord_conv_inv(p);
+
+    // Diagonal of the Minkowski metric, for checking <e_a, e_b> = eta_ab
+    const double eta_ab[4] = {-1.0, 1.0, 1.0, 1.0};
+    // Roundoff-level tolerance: tetrad entries are O(1)
+    const double tol_tet = 1e-13;
+
+    // Checks the properties that must hold for any fluid velocity |v| < 1,
+    // and returns the tetrad for further checks:
+    //  - the legs are orthonormal: eta_dot(E[a], E[b]) = eta_ab
+    //  - the fluid is at rest in its own frame: to_comoving(E, u) = (1, 0, 0, 0)
+    //  - from_comoving undoes to_comoving
+    auto check_tetrad = [&](const amrex::Real vel[3]) {
+        const FourVec u = four_velocity(vel);
+        const Mat4 E = comoving_tetrad(u);
+
+        for (int a = 0; a < 4; ++a) {
+            for (int b = 0; b < 4; ++b) {
+                const double expected = (a == b) ? eta_ab[a] : 0.0;
+                assert(std::abs(eta_dot(E[a], E[b]) - expected) < tol_tet);
+            }
+        }
+
+        const FourVec u_co = to_comoving(E, u);
+        assert(std::abs(u_co[0] - 1.0) < tol_tet);
+        for (int i = 1; i < 4; ++i) assert(std::abs(u_co[i]) < tol_tet);
+
+        // the null momentum used above, as an arbitrary test vector
+        const FourVec V = {3.0, 2.0, 1.0, 2.0};
+        const FourVec V_back = from_comoving(E, to_comoving(E, V));
+        for (int mu = 0; mu < 4; ++mu) assert(std::abs(V_back[mu] - V[mu]) < tol_tet);
+
+        return E;
+    };
+
+
+    // Fluid at rest: the comoving tetrad is the identity
+    const amrex::Real v_rest[3] = {0.0, 0.0, 0.0};
+    const Mat4 E_rest = check_tetrad(v_rest);
+    for (int a = 0; a < 4; ++a) {
+        for (int mu = 0; mu < 4; ++mu) {
+            assert(std::abs(E_rest[a][mu] - (a == mu ? 1.0 : 0.0)) < tol_tet);
+        }
+    }
+
+    // Fluid moving along x, v = 0.6 (gamma = 1.25): the tetrad is the pure
+    // boost, known exactly
+    const amrex::Real v_x[3] = {0.6, 0.0, 0.0};
+    const Mat4 E_x = check_tetrad(v_x);
+    const FourVec E_x_expected[4] = {{1.25, 0.75, 0.0, 0.0},
+                                    {0.75, 1.25, 0.0, 0.0},
+                                    {0.0, 0.0, 1.0, 0.0},
+                                    {0.0, 0.0, 0.0, 1.0}};
+    for (int a = 0; a < 4; ++a) {
+        for (int mu = 0; mu < 4; ++mu) { 
+            assert(std::abs(E_x[a][mu] - E_x_expected[a][mu]) < tol_tet);
+        }
+    }
+
+    // Diagonal velocity (|v| = 0.6, gamma = 1.25). Gram-Schmidt's spatial legs
+    // differ from a pure boost's by a rotation here, so only check the general
+    // properties and the time leg, which must be u = gamma (1, v)
+    const amrex::Real v_diag[3] = {0.4, 0.4, 0.2};
+    const Mat4 E_diag = check_tetrad(v_diag);
+    assert(std::abs(E_diag[0][0] - 1.25) < tol_tet);
+    assert(std::abs(E_diag[0][1] - 0.50) < tol_tet);
+    assert(std::abs(E_diag[0][2] - 0.50) < tol_tet);
+    assert(std::abs(E_diag[0][3] - 0.25) < tol_tet);
+
+    std::cout << "comoving tetrad tests passed\n";
 }
