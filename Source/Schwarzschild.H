@@ -95,6 +95,8 @@ class Schwarzschild {
         return Gamma;
     }
 
+    AMREX_GPU_DEVICE AMREX_GPU_HOST amrex::Real mass() const { return M_; }
+
    private:
     amrex::Real M_;
 };
@@ -245,6 +247,38 @@ AMREX_GPU_DEVICE AMREX_GPU_HOST inline void shift_cartesian_position(
     p.rdata(PIdx::z) += shift[2];
 }
 
+// Static observer's orthonormal frame in Schwarzschild coordinates, with the
+// spatial axes kept along the Cartesian x,y,z directions ("stretch triad").
+// x is the position relative to the black hole center, f = 1 - 2M/r:
+//     V^0bar   = sqrt(f) V^t
+//     V_vecbar = V_vec + (1/sqrt(f) - 1) (rhat . V_vec) rhat
+// The mesh rotation is applied separately by the flat base class.
+struct SchwTetrad {
+    // coordinate (Cartesian) components -> static orthonormal components
+    AMREX_GPU_DEVICE AMREX_GPU_HOST static FourVec to_static(
+        const FourVec& V, const amrex::RealVect& x, amrex::Real M) {
+        const amrex::Real r2 = x.radSquared();
+        const amrex::Real sqrtf = std::sqrt(1.0 - 2.0 * M / std::sqrt(r2));
+        // c * x = (1/sqrt(f) - 1)(rhat . V) rhat
+        const amrex::Real c = (1.0 / sqrtf - 1.0) *
+                              (x[0] * V[1] + x[1] * V[2] + x[2] * V[3]) / r2;
+        return {sqrtf * V[0], V[1] + c * x[0], V[2] + c * x[1],
+                V[3] + c * x[2]};
+    }
+
+    // inverse of to_static (uses rhat . Vbar = (rhat . V) / sqrt(f))
+    AMREX_GPU_DEVICE AMREX_GPU_HOST static FourVec from_static(
+        const FourVec& Vbar, const amrex::RealVect& x, amrex::Real M) {
+        const amrex::Real r2 = x.radSquared();
+        const amrex::Real sqrtf = std::sqrt(1.0 - 2.0 * M / std::sqrt(r2));
+        const amrex::Real c =
+            (sqrtf - 1.0) * (x[0] * Vbar[1] + x[1] * Vbar[2] + x[2] * Vbar[3]) /
+            r2;
+        return {Vbar[0] / sqrtf, Vbar[1] + c * x[0], Vbar[2] + c * x[1],
+                Vbar[3] + c * x[2]};
+    }
+};
+
 // The three Schw*Metric classes below differ only in their native mesh
 // frame (the base class). coord_conv/coord_conv_inv/jacobian/jacobian_inv/
 // pos_conv/pos_conv_inv/vol are inherited unchanged from that base, so any
@@ -297,6 +331,9 @@ class SchwSphericalMetric : public SphericalMetric {
     // The conversions and jacobian_inv are inherited from SphericalMetric.
     AMREX_GPU_DEVICE AMREX_GPU_HOST GeodesicArray
     geodesic_rhs(EParticle& p) const {
+        // no black hole: exactly the flat path (and no spherical
+        // conversion, which is singular on the polar axis)
+        if (m_schw_.mass() == 0.0) return SphericalMetric{}.geodesic_rhs(p);
         // black hole to origin
         shift_cartesian_position(p, -m_center_);
         coord_conv(p);
@@ -309,6 +346,35 @@ class SchwSphericalMetric : public SphericalMetric {
         coord_conv_inv(p);
         shift_cartesian_position(p, m_center_);
         return rhs;
+    }
+
+    // Stretch to the static frame (Cartesian axes), then rotate to the mesh axes.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec
+    tetrad_conv(const FourVec& V, amrex::Real x1, amrex::Real x2,
+                amrex::Real x3, const amrex::RealVect& x_cart) const override {
+        if (flat_at(x_cart))
+            return SphericalMetric::tetrad_conv(V, x1, x2, x3, x_cart);
+        return SphericalMetric::tetrad_conv(
+            SchwTetrad::to_static(V, x_cart - m_center_, m_schw_.mass()), x1,
+            x2, x3, x_cart);
+    }
+
+    // Inverse: rotate back to Cartesian axes, then undo the stretch.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec tetrad_conv_inv(
+        const FourVec& Vhat, amrex::Real x1, amrex::Real x2, amrex::Real x3,
+        const amrex::RealVect& x_cart) const override {
+        if (flat_at(x_cart))
+            return SphericalMetric::tetrad_conv_inv(Vhat, x1, x2, x3, x_cart);
+        return SchwTetrad::from_static(
+            SphericalMetric::tetrad_conv_inv(Vhat, x1, x2, x3, x_cart),
+            x_cart - m_center_, m_schw_.mass());
+    }
+
+    // No black hole, or inside the horizon (absorbed particles; no static frame).
+    AMREX_GPU_DEVICE AMREX_GPU_HOST bool flat_at(
+        const amrex::RealVect& x_cart) const {
+        return m_schw_.mass() == 0.0 ||
+               (x_cart - m_center_).vectorLength() <= 2.0 * m_schw_.mass();
     }
 
    private:
@@ -351,6 +417,9 @@ class SchwCartesianMetric : public CartesianMetric {
     // frame, so the conversions come from SphericalMetric, not the base.
     AMREX_GPU_DEVICE AMREX_GPU_HOST GeodesicArray
     geodesic_rhs(EParticle& p) const {
+        // no black hole: exactly the flat Cartesian path (and no spherical
+        // conversion, which is singular on the polar axis)
+        if (m_schw_.mass() == 0.0) return CartesianMetric{}.geodesic_rhs(p);
         const SphericalMetric sph;
         // black hole to origin
         shift_cartesian_position(p, -m_center_);
@@ -364,6 +433,35 @@ class SchwCartesianMetric : public CartesianMetric {
         sph.coord_conv_inv(p);
         shift_cartesian_position(p, m_center_);
         return rhs;
+    }
+
+    // Stretch to the static frame (Cartesian axes), then rotate to the mesh axes.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec
+    tetrad_conv(const FourVec& V, amrex::Real x1, amrex::Real x2,
+                amrex::Real x3, const amrex::RealVect& x_cart) const override {
+        if (flat_at(x_cart))
+            return CartesianMetric::tetrad_conv(V, x1, x2, x3, x_cart);
+        return CartesianMetric::tetrad_conv(
+            SchwTetrad::to_static(V, x_cart - m_center_, m_schw_.mass()), x1,
+            x2, x3, x_cart);
+    }
+
+    // Inverse: rotate back to Cartesian axes, then undo the stretch.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec tetrad_conv_inv(
+        const FourVec& Vhat, amrex::Real x1, amrex::Real x2, amrex::Real x3,
+        const amrex::RealVect& x_cart) const override {
+        if (flat_at(x_cart))
+            return CartesianMetric::tetrad_conv_inv(Vhat, x1, x2, x3, x_cart);
+        return SchwTetrad::from_static(
+            CartesianMetric::tetrad_conv_inv(Vhat, x1, x2, x3, x_cart),
+            x_cart - m_center_, m_schw_.mass());
+    }
+
+    // No black hole, or inside the horizon (absorbed particles; no static frame).
+    AMREX_GPU_DEVICE AMREX_GPU_HOST bool flat_at(
+        const amrex::RealVect& x_cart) const {
+        return m_schw_.mass() == 0.0 ||
+               (x_cart - m_center_).vectorLength() <= 2.0 * m_schw_.mass();
     }
 
    private:
@@ -410,6 +508,9 @@ class SchwCylindricalMetric : public CylindricalMetric {
     // frame, so the conversions come from SphericalMetric, not the base.
     AMREX_GPU_DEVICE AMREX_GPU_HOST GeodesicArray
     geodesic_rhs(EParticle& p) const {
+        // no black hole: exactly the flat path (and no spherical
+        // conversion, which is singular on the polar axis)
+        if (m_schw_.mass() == 0.0) return CartesianMetric{}.geodesic_rhs(p);
         const SphericalMetric sph;
         // black hole to origin
         shift_cartesian_position(p, -m_center_);
@@ -425,9 +526,50 @@ class SchwCylindricalMetric : public CylindricalMetric {
         return rhs;
     }
 
+    // Stretch to the static frame (Cartesian axes), then rotate to the mesh axes.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec
+    tetrad_conv(const FourVec& V, amrex::Real x1, amrex::Real x2,
+                amrex::Real x3, const amrex::RealVect& x_cart) const override {
+        if (flat_at(x_cart))
+            return CylindricalMetric::tetrad_conv(V, x1, x2, x3, x_cart);
+        return CylindricalMetric::tetrad_conv(
+            SchwTetrad::to_static(V, x_cart - m_center_, m_schw_.mass()), x1,
+            x2, x3, x_cart);
+    }
+
+    // Inverse: rotate back to Cartesian axes, then undo the stretch.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec tetrad_conv_inv(
+        const FourVec& Vhat, amrex::Real x1, amrex::Real x2, amrex::Real x3,
+        const amrex::RealVect& x_cart) const override {
+        if (flat_at(x_cart))
+            return CylindricalMetric::tetrad_conv_inv(Vhat, x1, x2, x3, x_cart);
+        return SchwTetrad::from_static(
+            CylindricalMetric::tetrad_conv_inv(Vhat, x1, x2, x3, x_cart),
+            x_cart - m_center_, m_schw_.mass());
+    }
+
+    // No black hole, or inside the horizon (absorbed particles; no static frame).
+    AMREX_GPU_DEVICE AMREX_GPU_HOST bool flat_at(
+        const amrex::RealVect& x_cart) const {
+        return m_schw_.mass() == 0.0 ||
+               (x_cart - m_center_).vectorLength() <= 2.0 * m_schw_.mass();
+    }
+
    private:
     Schwarzschild m_schw_;
     amrex::RealVect m_center_;  // black hole center, Cartesian (cm)
 };
+
+// Schwarzschild counterpart of ActiveMetric (Metric.H), chosen by the same
+// COORD_SYS. With bh_mass_cm = 0, flat_at() falls back to the flat base class.
+#if COORD_SYS == 0
+using ActiveSchwMetric = SchwCartesianMetric;
+#elif COORD_SYS == 1
+using ActiveSchwMetric = SchwCylindricalMetric;
+#elif COORD_SYS == 2
+using ActiveSchwMetric = SchwSphericalMetric;
+#else
+#error "COORD_SYS must be 0 (Cartesian), 1 (Cylindrical), or 2 (Spherical)"
+#endif
 
 #endif

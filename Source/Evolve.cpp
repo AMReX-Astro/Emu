@@ -120,6 +120,33 @@ Real compute_dt(const Geometry& geom, const MultiFab& /*state*/,
     return dt;
 }
 
+// Static observer's unit momentum direction, phat^i = p^i_hat / p^0_hat, on the
+// mesh's orthonormal axes. With bh_mass_cm = 0 this is exactly the old
+// ActiveMetric::tetrad_conv path (ph_new[0] == 1). The metric is built here, on
+// the device, because calling virtual functions on a host-built object in
+// device code is undefined.
+// x1, x2, x3: mesh coordinates (pick the mesh rotation).
+// x_cart: absolute Cartesian position in cm (the metric subtracts the BH center).
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE amrex::Real static_frame_phat(
+    const TestParams* parms, amrex::Real pupt, amrex::Real pupx,
+    amrex::Real pupy, amrex::Real pupz, amrex::Real x1, amrex::Real x2,
+    amrex::Real x3, const amrex::RealVect& x_cart, amrex::Real phat[3]) {
+    const ActiveSchwMetric metric(
+        parms->bh_mass_cm,
+        amrex::RealVect(parms->bh_center_x, parms->bh_center_y,
+                        parms->bh_center_z));
+    const amrex::Real inv_pupt = 1.0 / pupt;
+    const FourVec ph_old = {1.0, pupx * inv_pupt, pupy * inv_pupt,
+                            pupz * inv_pupt};
+    const FourVec ph_new = metric.tetrad_conv(ph_old, x1, x2, x3, x_cart);
+    // ph_new[0] = p^0_hat / p^t = sqrt(f) (1 in flat space)
+    const amrex::Real inv_h0 = 1.0 / ph_new[0];
+    phat[0] = ph_new[1] * inv_h0;
+    phat[1] = ph_new[2] * inv_h0;
+    phat[2] = ph_new[3] * inv_h0;
+    return ph_new[0];
+}
+
 // Original deposition: amrex::ParticleToMesh runs one thread per particle, and
 // every particle atomically adds into all (SHAPE_FACTOR_ORDER+1)^3 stencil cells
 // for each grid component. Kept as the reference implementation for
@@ -247,22 +274,17 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
             // Momentum-direction factors (phat = p/E) multiplying the deposited N,
             // one per grid moment block in GIdx block order:
             // N, Fx, Fy, Fz[, Pxx, Pxy, Pxz, Pyy, Pyz, Pzz].
-            amrex::Real phat[3] = {p.rdata(PIdx::pupx) / p.rdata(PIdx::pupt),
-                                   p.rdata(PIdx::pupy) / p.rdata(PIdx::pupt),
-                                   p.rdata(PIdx::pupz) / p.rdata(PIdx::pupt)};
 
-            // For curvilinear coordinates, we convert phat to curvilinear components projected on a local orthonormal tetrad for each particle
-
-            const FourVec ph_old = {1.0, phat[0], phat[1], phat[2]};
-            ActiveMetric m;
-            // mesh coords p.pos() pick the rotation; Cartesian rdata(x,y,z) absolute
-            // position, used by curved metrics for r (subtract the BH center)
-            const FourVec ph_new =
-                m.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2), 
-                amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
-            phat[0] = ph_new[1];
-            phat[1] = ph_new[2];
-            phat[2] = ph_new[3];
+            // Static observer's unit direction on the mesh's orthonormal axes.
+            // rdata(x,y,z) still holds the Cartesian position here.
+            amrex::Real phat[3];
+            static_frame_phat(
+                parms, p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
+                p.rdata(PIdx::pupy), p.rdata(PIdx::pupz), p.pos(0), p.pos(1),
+                p.pos(2),
+                amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y),
+                                p.rdata(PIdx::z)),
+                phat);
 
             amrex::Real moment_factor[NUM_MOMENTS == 3 ? 10 : 4];
             moment_factor[0] = 1.0;      // N
@@ -639,17 +661,13 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                             : 0.0;
                 }
 
-                const amrex::Real inv_pupt = 1.0 / p.rdata(PIdx::pupt);
-                const FourVec ph_old = {1.0, p.rdata(PIdx::pupx) * inv_pupt,
-                                        p.rdata(PIdx::pupy) * inv_pupt,
-                                        p.rdata(PIdx::pupz) * inv_pupt};
-                ActiveMetric metric;
-                const FourVec ph_new =
-                    metric.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2), 
-                    amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
-                particle_geometry.phat[0] = ph_new[1];
-                particle_geometry.phat[1] = ph_new[2];
-                particle_geometry.phat[2] = ph_new[3];
+                static_frame_phat(
+                    parms, p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
+                    p.rdata(PIdx::pupy), p.rdata(PIdx::pupz), p.pos(0),
+                    p.pos(1), p.pos(2),
+                    amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y),
+                                    p.rdata(PIdx::z)),
+                    particle_geometry.phat);
             });
         }
 
@@ -912,22 +930,21 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                         for (int b = 0; b < NUM_FLAVORS; ++b)
                             C_in_scat_pp[nunubar][reim][a][b] = 0.0;
 
-            // phat = momentum direction (p/E), used for the flux contraction in the SI potential
-            amrex::Real phat[3] = {p.rdata(PIdx::pupx) / p.rdata(PIdx::pupt),
-                                   p.rdata(PIdx::pupy) / p.rdata(PIdx::pupt),
-                                   p.rdata(PIdx::pupz) / p.rdata(PIdx::pupt)};
+            // Static observer's unit momentum direction on the mesh's orthonormal
+            // axes, and h0 = p^0_hat / p^t (sqrt(f) near a black hole, 1 if flat).
+            // x, y, z: stage position saved above; rdata(x/y/z) now holds dx/dt.
+            amrex::Real phat[3];
+            const amrex::Real h0 = static_frame_phat(
+                parms, p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
+                p.rdata(PIdx::pupy), p.rdata(PIdx::pupz), p.pos(0), p.pos(1),
+                p.pos(2), amrex::RealVect(x, y, z), phat);
 
-            // For curvilinear coordinates, we convert phat to curvilinear components projected on a local orthonormal tetrad for each particle
+            // Neutrino energy measured by the static observer, p^0_hat.
+            const amrex::Real p0_hat = h0 * p.rdata(PIdx::pupt);
 
-            const FourVec ph_old = {1.0, phat[0], phat[1], phat[2]};
-            ActiveMetric m;
-            // x, y, z: stage position saved above; rdata(x/y/z) now holds dx/dt 
-            // so for curvilinear coordinates we need to use the local saved positions to compute the tetrad conversion
-            const FourVec ph_new = m.tetrad_conv(ph_old, p.pos(0), p.pos(1), p.pos(2),
-                                                 amrex::RealVect(x, y, z));
-            phat[0] = ph_new[1];
-            phat[1] = ph_new[2];
-            phat[2] = ph_new[3];
+            // N - F.phat is (-p.J) / p^0_hat. Emu integrates in coordinate time,
+            // so the rate per dt needs (-p.J) / p^t: multiply by p^0_hat / p^t.
+            const amrex::Real si_factor = h0;
 
             int energy_bin = 0;
             if (parms->IMFP_method == 2) {
@@ -950,38 +967,41 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                         // component. The generated fill below combines the neutrino and
                         // antineutrino contributions analytically (V = N - conj(Nbar), etc.).
                         auto minus_current_dot_phat = [&](int idx) {
-                            return sarr(i, j, k, idx) -
-                                   sarr(i, j, k,
-                                        idx + (GIdx::Fx00_Re - GIdx::N00_Re)) *
-                                       phat[0] -
-                                   sarr(i, j, k,
-                                        idx + (GIdx::Fy00_Re - GIdx::N00_Re)) *
-                                       phat[1] -
-                                   sarr(i, j, k,
-                                        idx + (GIdx::Fz00_Re - GIdx::N00_Re)) *
-                                       phat[2];
+                            // si_factor converts the static observer's rate to the
+                            // coordinate-time rate Emu integrates (1 in flat space).
+                            return si_factor *
+                                   (sarr(i, j, k, idx) -
+                                    sarr(i, j, k,
+                                         idx + (GIdx::Fx00_Re - GIdx::N00_Re)) *
+                                        phat[0] -
+                                    sarr(i, j, k,
+                                         idx + (GIdx::Fy00_Re - GIdx::N00_Re)) *
+                                        phat[1] -
+                                    sarr(i, j, k,
+                                         idx + (GIdx::Fz00_Re - GIdx::N00_Re)) *
+                                        phat[2]);
                         };
 #include "generated_files/Evolve.cpp_interpolate_from_mesh_fill"
 
                         // Matter potential (charged current) acts on the electron-flavor real
-                        // diagonal only. relativistic_correction is the frame-invariant factor
-                        // -p^a u_a / p^t (using -vupt = vdownt until the metric is stored).
-                        const amrex::Real lorentz_factor =
-                            1.0 /
-                            sqrt(1.0 -
-                                 (std::pow(sarr(i, j, k, GIdx::vupx), 2) +
-                                  std::pow(sarr(i, j, k, GIdx::vupy), 2) +
-                                  std::pow(sarr(i, j, k, GIdx::vupz), 2)));
-                        const amrex::Real relativistic_correction =
-                            (-1.0 / p.rdata(PIdx::pupt)) * lorentz_factor *
-                            (p.rdata(PIdx::pupx) * sarr(i, j, k, GIdx::vupx) +
-                             p.rdata(PIdx::pupy) * sarr(i, j, k, GIdx::vupy) +
-                             p.rdata(PIdx::pupz) * sarr(i, j, k, GIdx::vupz) +
-                             p.rdata(PIdx::pupt) * (-1.0));
+                        // diagonal only. Its factor is -p_mu u^mu / p^t = E_co / p^t, where
+                        // E_co is the neutrino energy measured by the fluid in this cell.
+                        // vupx/y/z: the static observer's measured fluid 3-velocity on the
+                        // mesh's orthonormal axes, the same axes as phat.
+                        // In that frame E_co = W p^0_hat (1 - v.phat), W = 1/sqrt(1 - v^2).
+                        const amrex::Real v_cell[3] = {
+                            sarr(i, j, k, GIdx::vupx),
+                            sarr(i, j, k, GIdx::vupy),
+                            sarr(i, j, k, GIdx::vupz)};
+                        const FourVec u_hat = four_velocity(v_cell);
+                        const FourVec p_hat = {p0_hat, p0_hat * phat[0],
+                                               p0_hat * phat[1],
+                                               p0_hat * phat[2]};
+                        const amrex::Real E_co = -eta_dot(u_hat, p_hat);
                         const amrex::Real matter_term =
                             sqrt(2.) * PhysConst::GF * vol *
                             sarr(i, j, k, GIdx::rho) * sarr(i, j, k, GIdx::Ye) /
-                            PhysConst::Mp * relativistic_correction;
+                            PhysConst::Mp * (E_co / p.rdata(PIdx::pupt));
                         V00_Re += matter_term;
                         V00_Rebar -= matter_term;
 
