@@ -105,8 +105,9 @@ int main() {
     const FourVec X1 = metric1.pos_conv(p);
     const FourVec V1 = {p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                         p.rdata(PIdx::pupy), p.rdata(PIdx::pupz)};
-    const FourVec Vt1 = metric1.tetrad_conv(V1, X1[1], X1[2], X1[3], 
-                        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
+    const FourVec Vt1 = metric1.tetrad_conv(
+        V1, X1[1], X1[2], X1[3],
+        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
 
     assert(std::abs(Vt1[0] - 3.0) < tol);
     assert(std::abs(Vt1[1] - 2.0) < tol);
@@ -158,8 +159,9 @@ int main() {
     const FourVec X2 = metric2.pos_conv(p);
     const FourVec V2 = {p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                         p.rdata(PIdx::pupy), p.rdata(PIdx::pupz)};
-    const FourVec Vt2 = metric2.tetrad_conv(V2, X2[1], X2[2], X2[3],
-                        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
+    const FourVec Vt2 = metric2.tetrad_conv(
+        V2, X2[1], X2[2], X2[3],
+        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
 
     assert(std::abs(Vt2[0] - 3.0) < tol);        //time untouched
     assert(std::abs(Vt2[1] - 2.2274141) < tol);  //p_s
@@ -214,8 +216,9 @@ int main() {
     const FourVec X3 = metric3.pos_conv(p);
     const FourVec V3 = {p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                         p.rdata(PIdx::pupy), p.rdata(PIdx::pupz)};
-    const FourVec Vt3 = metric3.tetrad_conv(V3, X3[1], X3[2], X3[3],
-                        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
+    const FourVec Vt3 = metric3.tetrad_conv(
+        V3, X3[1], X3[2], X3[3],
+        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y), p.rdata(PIdx::z)));
 
     assert(std::abs(Vt3[0] - 3.0) < tol);        //time untouched
     assert(std::abs(Vt3[1] - 2.9925280) < tol);  //p_r
@@ -271,11 +274,11 @@ int main() {
         // the null momentum used above, as an arbitrary test vector
         const FourVec V = {3.0, 2.0, 1.0, 2.0};
         const FourVec V_back = from_comoving(E, to_comoving(E, V));
-        for (int mu = 0; mu < 4; ++mu) assert(std::abs(V_back[mu] - V[mu]) < tol_tet);
+        for (int mu = 0; mu < 4; ++mu)
+            assert(std::abs(V_back[mu] - V[mu]) < tol_tet);
 
         return E;
     };
-
 
     // Fluid at rest: the comoving tetrad is the identity
     const amrex::Real v_rest[3] = {0.0, 0.0, 0.0};
@@ -291,11 +294,11 @@ int main() {
     const amrex::Real v_x[3] = {0.6, 0.0, 0.0};
     const Mat4 E_x = check_tetrad(v_x);
     const FourVec E_x_expected[4] = {{1.25, 0.75, 0.0, 0.0},
-                                    {0.75, 1.25, 0.0, 0.0},
-                                    {0.0, 0.0, 1.0, 0.0},
-                                    {0.0, 0.0, 0.0, 1.0}};
+                                     {0.75, 1.25, 0.0, 0.0},
+                                     {0.0, 0.0, 1.0, 0.0},
+                                     {0.0, 0.0, 0.0, 1.0}};
     for (int a = 0; a < 4; ++a) {
-        for (int mu = 0; mu < 4; ++mu) { 
+        for (int mu = 0; mu < 4; ++mu) {
             assert(std::abs(E_x[a][mu] - E_x_expected[a][mu]) < tol_tet);
         }
     }
