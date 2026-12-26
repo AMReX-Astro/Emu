@@ -944,7 +944,7 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
 
             // N - F.phat is (-p.J) / p^0_hat. Emu integrates in coordinate time,
             // so the rate per dt needs (-p.J) / p^t: multiply by p^0_hat / p^t.
-            const amrex::Real si_factor = h0;
+            const amrex::Real relativistic_factor = h0;
 
             int energy_bin = 0;
             if (parms->IMFP_method == 2) {
@@ -967,10 +967,11 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                         // component. The generated fill below combines the neutrino and
                         // antineutrino contributions analytically (V = N - conj(Nbar), etc.).
                         auto minus_current_dot_phat = [&](int idx) {
-                            // si_factor converts the static observer's rate to the
+                            // relativistic_factor converts the static observer's rate to the
                             // coordinate-time rate Emu integrates (1 in flat space).
-                            return si_factor *
+                            return relativistic_factor *
                                    (sarr(i, j, k, idx) -
+                                   
                                     sarr(i, j, k,
                                          idx + (GIdx::Fx00_Re - GIdx::N00_Re)) *
                                         phat[0] -
