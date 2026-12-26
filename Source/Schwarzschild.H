@@ -417,8 +417,7 @@ class SchwCartesianMetric : public CartesianMetric {
     // frame, so the conversions come from SphericalMetric, not the base.
     AMREX_GPU_DEVICE AMREX_GPU_HOST GeodesicArray
     geodesic_rhs(EParticle& p) const {
-        // no black hole: exactly the flat Cartesian path (and no spherical
-        // conversion, which is singular on the polar axis)
+        // no black hole: exactly the flat Cartesian path 
         if (m_schw_.mass() == 0.0) return CartesianMetric{}.geodesic_rhs(p);
         const SphericalMetric sph;
         // black hole to origin
@@ -508,9 +507,8 @@ class SchwCylindricalMetric : public CylindricalMetric {
     // frame, so the conversions come from SphericalMetric, not the base.
     AMREX_GPU_DEVICE AMREX_GPU_HOST GeodesicArray
     geodesic_rhs(EParticle& p) const {
-        // no black hole: exactly the flat path (and no spherical
-        // conversion, which is singular on the polar axis)
-        if (m_schw_.mass() == 0.0) return CartesianMetric{}.geodesic_rhs(p);
+        // no black hole: exactly the flat Cylindrical path 
+        if (m_schw_.mass() == 0.0) return CynlindricalMetric{}.geodesic_rhs(p);
         const SphericalMetric sph;
         // black hole to origin
         shift_cartesian_position(p, -m_center_);

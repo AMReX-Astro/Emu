@@ -60,9 +60,9 @@ AMREX_GPU_DEVICE AMREX_GPU_HOST inline amrex::Real eta_dot(const FourVec& a,
 // that frame measures, v in units of c, on the same axes as the frame.
 AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec four_velocity(
     const amrex::Real v[3]) {
-    const amrex::Real W =
+    const amrex::Real lorentz_factor =
         1.0 / std::sqrt(1.0 - (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
-    return {W, W * v[0], W * v[1], W * v[2]};
+    return {lorentz_factor, lorentz_factor * v[0], lorentz_factor * v[1],lorentz_factor * v[2]};
 }
 
 // Comoving orthonormal tetrad by modified Gram-Schmidt in an orthonormal

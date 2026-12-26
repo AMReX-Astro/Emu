@@ -988,7 +988,7 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                         // E_co is the neutrino energy measured by the fluid in this cell.
                         // vupx/y/z: the static observer's measured fluid 3-velocity on the
                         // mesh's orthonormal axes, the same axes as phat.
-                        // In that frame E_co = W p^0_hat (1 - v.phat), W = 1/sqrt(1 - v^2).
+                        // In that frame E_co = gamma* p^0_hat (1 - v.phat), gamma = 1/sqrt(1 - v^2).
                         const amrex::Real v_cell[3] = {
                             sarr(i, j, k, GIdx::vupx),
                             sarr(i, j, k, GIdx::vupy),
