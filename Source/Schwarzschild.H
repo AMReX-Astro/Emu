@@ -508,7 +508,7 @@ class SchwCylindricalMetric : public CylindricalMetric {
     AMREX_GPU_DEVICE AMREX_GPU_HOST GeodesicArray
     geodesic_rhs(EParticle& p) const {
         // no black hole: exactly the flat Cylindrical path 
-        if (m_schw_.mass() == 0.0) return CynlindricalMetric{}.geodesic_rhs(p);
+        if (m_schw_.mass() == 0.0) return CylindricalMetric{}.geodesic_rhs(p);
         const SphericalMetric sph;
         // black hole to origin
         shift_cartesian_position(p, -m_center_);
