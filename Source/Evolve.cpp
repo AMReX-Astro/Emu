@@ -120,33 +120,6 @@ Real compute_dt(const Geometry& geom, const MultiFab& /*state*/,
     return dt;
 }
 
-// Static observer's unit momentum direction, phat^i = p^i_hat / p^0_hat, on the
-// mesh's orthonormal axes. With bh_mass_cm = 0 this is exactly the old
-// ActiveMetric::tetrad_conv path (ph_new[0] == 1). The metric is built here, on
-// the device, because calling virtual functions on a host-built object in
-// device code is undefined.
-// x1, x2, x3: mesh coordinates (pick the mesh rotation).
-// x_cart: absolute Cartesian position in cm (the metric subtracts the BH center).
-AMREX_GPU_DEVICE AMREX_FORCE_INLINE amrex::Real static_frame_phat(
-    const TestParams* parms, amrex::Real pupt, amrex::Real pupx,
-    amrex::Real pupy, amrex::Real pupz, amrex::Real x1, amrex::Real x2,
-    amrex::Real x3, const amrex::RealVect& x_cart, amrex::Real phat[3]) {
-    const ActiveSchwMetric metric(
-        parms->bh_mass_cm,
-        amrex::RealVect(parms->bh_center_x, parms->bh_center_y,
-                        parms->bh_center_z));
-    const amrex::Real inv_pupt = 1.0 / pupt;
-    const FourVec ph_old = {1.0, pupx * inv_pupt, pupy * inv_pupt,
-                            pupz * inv_pupt};
-    const FourVec ph_new = metric.tetrad_conv(ph_old, x1, x2, x3, x_cart);
-    // ph_new[0] = p^0_hat / p^t = sqrt(f) (1 in flat space)
-    const amrex::Real inv_h0 = 1.0 / ph_new[0];
-    phat[0] = ph_new[1] * inv_h0;
-    phat[1] = ph_new[2] * inv_h0;
-    phat[2] = ph_new[3] * inv_h0;
-    return ph_new[0];
-}
-
 // Original deposition: amrex::ParticleToMesh runs one thread per particle, and
 // every particle atomically adds into all (SHAPE_FACTOR_ORDER+1)^3 stencil cells
 // for each grid component. Kept as the reference implementation for
@@ -212,6 +185,17 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
         (parms->IMFP_method == 2) ? energy_bottom : nullptr,
         (parms->IMFP_method == 2) ? energy_top : nullptr, nulib_ngroup);
 
+    // This path bins by p^t, which equals the comoving energy p0_hat only in
+    // flat space with the fluid at rest. Use deposit_method = 1 otherwise.
+    if (parms->IMFP_method == 2) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            parms->bh_mass_cm == 0.0 &&
+                state.norminf(GIdx::vupx, 3, amrex::IntVect(0)) == 0.0,
+            "deposit_method 0/2 with IMFP_method=2 needs flat space and a "
+            "fluid "
+            "at rest; use deposit_method=1");
+    }
+
     amrex::ParticleToMesh(
         neutrinos, deposit_state, 0,
         // Taking (tile data, index) rather than a particle struct lets the
@@ -271,33 +255,33 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
             const ParticleInterpolator<SHAPE_FACTOR_ORDER> sz(
                 delta_z, shape_factor_order_z);
 
-            // Momentum-direction factors (phat = p/E) multiplying the deposited N,
+            // Momentum-direction factors (pdir_bar) multiplying the deposited N,
             // one per grid moment block in GIdx block order:
             // N, Fx, Fy, Fz[, Pxx, Pxy, Pxz, Pyy, Pyz, Pzz].
 
             // Static observer's unit direction on the mesh's orthonormal axes.
             // rdata(x,y,z) still holds the Cartesian position here.
-            amrex::Real phat[3];
-            static_frame_phat(
+            amrex::Real pdir_bar[3];
+            static_frame_pdir(
                 parms, p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                 p.rdata(PIdx::pupy), p.rdata(PIdx::pupz), p.pos(0), p.pos(1),
                 p.pos(2),
                 amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y),
                                 p.rdata(PIdx::z)),
-                phat);
+                pdir_bar);
 
             amrex::Real moment_factor[NUM_MOMENTS == 3 ? 10 : 4];
-            moment_factor[0] = 1.0;      // N
-            moment_factor[1] = phat[0];  // Fx
-            moment_factor[2] = phat[1];  // Fy
-            moment_factor[3] = phat[2];  // Fz
+            moment_factor[0] = 1.0;          // N
+            moment_factor[1] = pdir_bar[0];  // Fx
+            moment_factor[2] = pdir_bar[1];  // Fy
+            moment_factor[3] = pdir_bar[2];  // Fz
 #if NUM_MOMENTS == 3
-            moment_factor[4] = phat[0] * phat[0];  // Pxx
-            moment_factor[5] = phat[0] * phat[1];  // Pxy
-            moment_factor[6] = phat[0] * phat[2];  // Pxz
-            moment_factor[7] = phat[1] * phat[1];  // Pyy
-            moment_factor[8] = phat[1] * phat[2];  // Pyz
-            moment_factor[9] = phat[2] * phat[2];  // Pzz
+            moment_factor[4] = pdir_bar[0] * pdir_bar[0];  // Pxx
+            moment_factor[5] = pdir_bar[0] * pdir_bar[1];  // Pxy
+            moment_factor[6] = pdir_bar[0] * pdir_bar[2];  // Pxz
+            moment_factor[7] = pdir_bar[1] * pdir_bar[1];  // Pyy
+            moment_factor[8] = pdir_bar[1] * pdir_bar[2];  // Pyz
+            moment_factor[9] = pdir_bar[2] * pdir_bar[2];  // Pzz
 #endif
 
             const int nmoments = sizeof(moment_factor) / sizeof(amrex::Real);
@@ -506,8 +490,8 @@ void interpolate_hydro_to_particles(FlavoredNeutrinoContainer& neutrinos,
 struct ParticleGeometry {
     // [x/y/z][stencil offset] raw weights
     amrex::Real shape[3][stencil_width];
-    // tetrad momentum direction at the particle
-    amrex::Real phat[3];
+    // static observer's unit momentum direction at the particle
+    amrex::Real pdir_bar[3];
 };
 
 static_assert(sizeof(ParticleGeometry) == 12 * sizeof(amrex::Real),
@@ -616,8 +600,8 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         // Shape factors are rebased onto the particle's own cell -- entry j is
         // the weight for cell (home + j - 1), zero outside the stencil -- which
         // keeps the accumulation loop branch-free. Weights stay raw; the
-        // destination-cell metric volume is applied in the gather. phat is the
-        // Cartesian direction projected onto the local orthonormal tetrad.
+        // destination-cell metric volume is applied in the gather. pdir_bar is the
+        // static observer's unit momentum direction on the mesh-derived legs.
         amrex::Gpu::DeviceVector<ParticleGeometry> geometry_storage(
             num_particles);
         ParticleGeometry* geometry = geometry_storage.dataPtr();
@@ -661,13 +645,13 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                             : 0.0;
                 }
 
-                static_frame_phat(
+                static_frame_pdir(
                     parms, p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                     p.rdata(PIdx::pupy), p.rdata(PIdx::pupz), p.pos(0),
                     p.pos(1), p.pos(2),
                     amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y),
                                     p.rdata(PIdx::z)),
-                    particle_geometry.phat);
+                    particle_geometry.pdir_bar);
             });
         }
 
@@ -722,10 +706,11 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                     geometry[sorted_index];
 
                 const amrex::Real moment_factor =
-                    (phat_dirs.a < 0 ? 1.0
-                                     : particle_geometry.phat[phat_dirs.a]) *
+                    (phat_dirs.a < 0
+                         ? 1.0
+                         : particle_geometry.pdir_bar[phat_dirs.a]) *
                     (phat_dirs.b < 0 ? 1.0
-                                     : particle_geometry.phat[phat_dirs.b]);
+                                     : particle_geometry.pdir_bar[phat_dirs.b]);
                 const amrex::Real value =
                     moment_factor *
                     ptd.rdata(
@@ -813,6 +798,7 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
     BL_PROFILE("interpolate_rhs_from_mesh()");
     const auto p_lo = geom.ProbLoArray();
     const auto dxi = geom.InvCellSizeArray();
+    const Box domain = geom.Domain();
 
     const int shape_factor_order_x =
         geom.Domain().length(0) > 1 ? SHAPE_FACTOR_ORDER : 0;
@@ -930,26 +916,33 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                         for (int b = 0; b < NUM_FLAVORS; ++b)
                             C_in_scat_pp[nunubar][reim][a][b] = 0.0;
 
-            // Static observer's unit momentum direction on the mesh's orthonormal
-            // axes, and h0 = p^0_hat / p^t (sqrt(f) near a black hole, 1 if flat).
+            // static observer's unit momentum direction on the mesh tetrad,
+            // lapse p^0bar / p^t (sqrt(f) near a black hole, 1 if flat).
             // x, y, z: stage position saved above; rdata(x/y/z) now holds dx/dt.
-            amrex::Real phat[3];
-            const amrex::Real h0 = static_frame_phat(
+            amrex::Real pdir_bar[3];
+            const amrex::Real lapse = static_frame_pdir(
                 parms, p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
                 p.rdata(PIdx::pupy), p.rdata(PIdx::pupz), p.pos(0), p.pos(1),
-                p.pos(2), amrex::RealVect(x, y, z), phat);
+                p.pos(2), amrex::RealVect(x, y, z), pdir_bar);
 
-            // Neutrino energy measured by the static observer, p^0_hat.
-            const amrex::Real p0_hat = h0 * p.rdata(PIdx::pupt);
+            // neutrino energy measured by the static observer, p^0_bar
+            const amrex::Real p0_bar = lapse * p.rdata(PIdx::pupt);
 
-            // N - F.phat is (-p.J) / p^0_hat. Emu integrates in coordinate time,
-            // so the rate per dt needs (-p.J) / p^t: multiply by p^0_hat / p^t.
-            const amrex::Real relativistic_factor = h0;
+            // Neutrino energy measured by the fluid in the particle's home cell,
+            // p^0hat = -p.u. comoving_factor = p0_hat / p^t converts comoving-time
+            // rates to the coordinate-time rate Emu integrates.
+            const amrex::IntVect home_cell =
+                amrex::getParticleCell(ptd, p_index, p_lo, dxi, domain);
+            amrex::Real v_home[3];
+            home_cell_velocity(sarr, home_cell, v_home);
+            const amrex::Real p0_hat =
+                comoving_energy(p0_bar, pdir_bar, v_home);
+            const amrex::Real comoving_factor = p0_hat / p.rdata(PIdx::pupt);
 
+            // use energy bin for the neutrino's comoving energy, p0_hat
             int energy_bin = 0;
             if (parms->IMFP_method == 2) {
-                energy_bin =
-                    NuLib_energies_obj.find_energy_bin(p.rdata(PIdx::pupt));
+                energy_bin = NuLib_energies_obj.find_energy_bin(p0_hat);
             }
 
             for (int k = sz.first(); k <= sz.last(); ++k) {
@@ -960,49 +953,37 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                         // Prefactor shared by every component
                         const amrex::Real Vfac = sqrt(2.) * PhysConst::GF * vol;
 
-                        // Minus the Minkowski contraction of the number-density four-current
-                        // (N, Fx, Fy, Fz) with the four-momentum direction phat = (1, phatx,
-                        // phaty, phatz). With signature (-+++), current.phat = -N + F.phat,
-                        // so this returns N - Fx*phatx - Fy*phaty - Fz*phatz for one Hermitian
-                        // component. The generated fill below combines the neutrino and
-                        // antineutrino contributions analytically (V = N - conj(Nbar), etc.).
+                        // (-1) * the Minkowski contraction of the number-density four-current
+                        // (N, Fx, Fy, Fz) with the static-frame direction (1, pdir_bar);
+                        // N - F . pdir_bar = (-p . J) / p^0_bar. Times the
+                        // lapse p^0bar / p^t this is (-p.J) / p^t, the coordinate time derivative.
                         auto minus_current_dot_phat = [&](int idx) {
-                            // relativistic_factor converts the static observer's rate to the
-                            // coordinate-time rate Emu integrates (1 in flat space).
-                            return relativistic_factor *
+                            return lapse *
                                    (sarr(i, j, k, idx) -
-
                                     sarr(i, j, k,
                                          idx + (GIdx::Fx00_Re - GIdx::N00_Re)) *
-                                        phat[0] -
+                                        pdir_bar[0] -
                                     sarr(i, j, k,
                                          idx + (GIdx::Fy00_Re - GIdx::N00_Re)) *
-                                        phat[1] -
+                                        pdir_bar[1] -
                                     sarr(i, j, k,
                                          idx + (GIdx::Fz00_Re - GIdx::N00_Re)) *
-                                        phat[2]);
+                                        pdir_bar[2]);
                         };
 #include "generated_files/Evolve.cpp_interpolate_from_mesh_fill"
-
-                        // Matter potential (charged current) acts on the electron-flavor real
-                        // diagonal only. Its factor is -p_mu u^mu / p^t = E_co / p^t, where
-                        // E_co is the neutrino energy measured by the fluid in this cell.
-                        // vupx/y/z: the static observer's measured fluid 3-velocity on the
-                        // mesh's orthonormal axes, the same axes as phat.
-                        // In that frame E_co = gamma* p^0_hat (1 - v.phat), gamma = 1/sqrt(1 - v^2).
+                        // Matter potential (CC) acting on the electron-flavor real diagonal introduces
+                        // a factor, -p.u/p^t = gamma * p0_bar (1 - v.pdir_bar) for the fluid where
+                        // v = vupx / y / z: measured by the static observer, in units of c
                         const amrex::Real v_cell[3] = {
                             sarr(i, j, k, GIdx::vupx),
                             sarr(i, j, k, GIdx::vupy),
                             sarr(i, j, k, GIdx::vupz)};
-                        const FourVec u_hat = four_velocity(v_cell);
-                        const FourVec p_hat = {p0_hat, p0_hat * phat[0],
-                                               p0_hat * phat[1],
-                                               p0_hat * phat[2]};
-                        const amrex::Real E_co = -eta_dot(u_hat, p_hat);
+                        const amrex::Real p0_hat_cell =
+                            comoving_energy(p0_bar, pdir_bar, v_cell);
                         const amrex::Real matter_term =
                             sqrt(2.) * PhysConst::GF * vol *
                             sarr(i, j, k, GIdx::rho) * sarr(i, j, k, GIdx::Ye) /
-                            PhysConst::Mp * (E_co / p.rdata(PIdx::pupt));
+                            PhysConst::Mp * (p0_hat_cell / p.rdata(PIdx::pupt));
                         V00_Re += matter_term;
                         V00_Rebar -= matter_term;
 
@@ -1122,13 +1103,11 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
 #endif
                 } else {
                     for (int a = 0; a < NUM_FLAVORS; ++a) {
-                        // Calculate the Fermi-Dirac distribution for neutrinos and antineutrinos.
+                        // Calculate the Fermi-Dirac distribution for neutrinos and antineutrinos using the comoving energy
                         f_eq[0][a] =
-                            1. / (1. + exp((p.rdata(PIdx::pupt) - munu[0][a]) /
-                                           T_pp));
+                            1. / (1. + exp((p0_hat - munu[0][a]) / T_pp));
                         f_eq[1][a] =
-                            1. / (1. + exp((p.rdata(PIdx::pupt) - munu[1][a]) /
-                                           T_pp));
+                            1. / (1. + exp((p0_hat - munu[1][a]) / T_pp));
 
                         // Include the Pauli blocking term. Absorption attenuation
                         // was already applied in fill_absorption_opacity.
@@ -1145,6 +1124,26 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                                      [a]);  // Multiply the absorption opacity by the Pauli blocking term 1 / (1 - f_eq).
                         }
                     }
+                }
+            }
+
+            // Opacities and in-scattering are rates per unit comoving time. C is
+            // linear in all three, so scaling them by comoving_factor = p0_hat / p^t
+            // gives the rate per coordinate time
+            for (int nunubar = 0; nunubar < 2; ++nunubar) {
+                for (int a = 0; a < NUM_FLAVORS; ++a) {
+                    absorption_opacity_invcm[nunubar][a] *= comoving_factor;
+                    for (int b = 0; b < NUM_FLAVORS; ++b)
+                        for (int reim = 0; reim < 2; ++reim)
+                            C_in_scat_pp[nunubar][reim][a][b] *=
+                                comoving_factor;
+                }
+            }
+            for (int a = 0; a < NUM_FLAVORS; ++a) {
+                for (int b = 0; b < NUM_FLAVORS; ++b) {
+                    scattering_opacity_brackets_invcm[a][b] *= comoving_factor;
+                    scattering_opacity_bar_brackets_invcm[a][b] *=
+                        comoving_factor;
                 }
             }
 

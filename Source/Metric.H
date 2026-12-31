@@ -66,53 +66,95 @@ AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec four_velocity(
             lorentz_factor * v[2]};
 }
 
-// Comoving orthonormal tetrad by modified Gram-Schmidt in an orthonormal
-// frame. Row a of E holds e_(a); E[0] = u_hat. Seeds are the frame's own
-// spatial axes. For |v| < 1 a seed with u projected out always has
-// norm^2 >= 1, so no degenerate case.
-AMREX_GPU_DEVICE AMREX_GPU_HOST inline Mat4 comoving_tetrad(
-    const FourVec& u_hat) {
+// G(a,b) = G_mu nu a^mu b^nu, for any inner product G: the coordinate metric
+// g_mu nu (coordinate components) or eta (orthonormal-frame components)
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline amrex::Real g_dot(const Mat4& G,
+                                                         const FourVec& a,
+                                                         const FourVec& b) {
+    amrex::Real s = 0.0;
+    for (int mu = 0; mu < 4; ++mu)
+        for (int nu = 0; nu < 4; ++nu) s += G[mu][nu] * a[mu] * b[nu];
+    return s;
+}
+
+// Orthonormal tetrad by modified Gram-Schmidt with choice of inputs:
+//   G:     inner product the components of b are expressed in coordinate metric or eta
+//   b:     trial vectors
+// Requires the trial vectors be linearly independent and leg 0 is still
+// timelike once the earlier legs are projected out.
+// Returns rows E_mu[a] = e_(a) with G(E_mu[a], E[b]) = eta_ab.
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline Mat4 gram_schmidt(const Mat4& G,
+                                                         const Mat4& b,
+                                                         const int order[4]) {
     const amrex::Real eta[4] = {-1.0, 1.0, 1.0, 1.0};
     Mat4 E{};
-
-    const amrex::Real un = std::sqrt(-eta_dot(u_hat, u_hat));
-    for (int mu = 0; mu < 4; ++mu) E[0][mu] = u_hat[mu] / un;
-    for (int a = 1; a < 4; ++a) {
-        FourVec w{};
-        w[a] = 1.0;
+    for (int k = 0; k < 4; ++k) {
+        const int a = order[k];
+        FourVec w = b[a];
         // Two full projection passes. One pass is exact in exact arithmetic;
-        // the second removes the roundoff left by the first, keeping the legs
-        // orthogonal to ~1e-16 even when the fluid is moving fast.
+        // the second removes the roundoff left by the first.
         for (int pass = 0; pass < 2; ++pass) {
-            // Remove from w its component along each leg already built
-            // (e_0, then e_1, ..., e_(a-1)). Modified Gram-Schmidt: each
-            // coefficient uses the current, partly projected w.
-            for (int b = 0; b < a; ++b) {
-                // Projection coefficient <w, e_b> / <e_b, e_b>. Dividing by
-                // <e_b, e_b> = eta[b] = +-1 is the same as multiplying by it.
-                const amrex::Real c = eta[b] * eta_dot(w, E[b]);
-                // w <- w - c e_b
-                for (int mu = 0; mu < 4; ++mu) w[mu] -= c * E[b][mu];
+            // Remove from w its component along each leg already built.
+            // Modified Gram-Schmidt: each coefficient uses the current, partly
+            // projected w. Coefficient G(w, e_c) / G(e_c, e_c), and dividing
+            // by G(e_c, e_c) = eta[c] = +-1 is the same as multiplying by it.
+            for (int j = 0; j < k; ++j) {
+                const int c = order[j];
+                const amrex::Real coef = eta[c] * g_dot(G, w, E[c]);
+                for (int mu = 0; mu < 4; ++mu) w[mu] -= coef * E[c][mu];
             }
         }
-        // w is now spacelike and orthogonal to every earlier leg; normalize it
-        // to unit length so that <e_a, e_a> = +1
-        const amrex::Real n = std::sqrt(eta_dot(w, w));
+        // Normalize so that G(e_a, e_a) = eta[a]
+        const amrex::Real n = std::sqrt(eta[a] * g_dot(G, w, w));
         for (int mu = 0; mu < 4; ++mu) E[a][mu] = w[mu] / n;
     }
     return E;
 }
 
-// Frame components -> comoving components: V^(a) = eta^aa <e_(a), V>
+// Eulerian orthonormal tetrad (the static observer's, for a static metric).
+// g: metric in the particle's (Cartesian) chart. Ebar = tetrad with row 0 =
+// d_t and rows 1-3 = the mesh's unit axes in Cartesian components.
+// The spatial legs are built first, so span hypersurfaces of constant t.
+// The timelike leg is then built orthogonal to the spatial legs.
+// the unit normal n, with n^t > 0. Rows: E[0] = n.
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline Mat4 eulerian_tetrad(const Mat4& g,
+                                                            const Mat4& Ebar) {
+    const int order[4] = {1, 2, 3, 0};
+    return gram_schmidt(g, Ebar, order);
+}
+
+// Comoving orthonormal tetrad. u_hat: fluid 4-velocity in Eulerian-frame
+// components, using the Minkowski inner product. u is built first, so E[0] = u
+// exactly; the trial vectors for the spatial legs are the frame's own axes.
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline Mat4 comoving_tetrad(
+    const FourVec& u_hat) {
+    Mat4 eta{};
+    eta[0][0] = -1.0;
+    eta[1][1] = eta[2][2] = eta[3][3] = 1.0;
+    Mat4 b{};
+    b[0] = u_hat;
+    b[1][1] = b[2][2] = b[3][3] = 1.0;
+    const int order[4] = {0, 1, 2, 3};
+    return gram_schmidt(eta, b, order);
+}
+
+// Coordinate components -> components in tetrad E: V^(a) = eta^aa g(e_(a), V)
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec to_frame(const Mat4& g,
+                                                        const Mat4& E,
+                                                        const FourVec& V) {
+    return {-g_dot(g, E[0], V), g_dot(g, E[1], V), g_dot(g, E[2], V),
+            g_dot(g, E[3], V)};
+}
+// Eulerian-frame components -> comoving components: V^(a) = eta^aa <e_(a), V>
 AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec to_comoving(const Mat4& E,
                                                            const FourVec& V) {
     return {-eta_dot(E[0], V), eta_dot(E[1], V), eta_dot(E[2], V),
             eta_dot(E[3], V)};
 }
-// Inverse: V = sum_a V^(a) e_(a)
-AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec from_comoving(
-    const Mat4& E, const FourVec& Vc) {
-    return mat_T_vec(E, Vc);
+// Inverse of either: V = sum_a V^(a) e_(a)
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline FourVec from_frame(const Mat4& E,
+                                                          const FourVec& Vhat) {
+    return mat_T_vec(E, Vhat);
 }
 
 //abstract base class- Metric

@@ -132,7 +132,7 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
 
         const auto* bin_offsets = bins.offsetsPtr();
         const auto* bin_order = bins.permutationPtr();
-
+        const auto hydro = state.const_array(pti);
         amrex::Gpu::DeviceVector<ParticleScattering> scattering_storage(
             num_particles);
         ParticleScattering* scattering = scattering_storage.dataPtr();
@@ -183,8 +183,19 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
 
                 int energy_bin = 0;
                 if (parms->IMFP_method == 2) {
+                    amrex::Real pdir_bar[3];
+                    const amrex::Real lapse = static_frame_pdir(
+                        parms, p.rdata(PIdx::pupt), p.rdata(PIdx::pupx),
+                        p.rdata(PIdx::pupy), p.rdata(PIdx::pupz), p.pos(0),
+                        p.pos(1), p.pos(2),
+                        amrex::RealVect(p.rdata(PIdx::x), p.rdata(PIdx::y),
+                                        p.rdata(PIdx::z)),
+                        pdir_bar);
+                    amrex::Real v_cell[3];
+                    home_cell_velocity(hydro, home_cell, v_cell);
                     energy_bin =
-                        NuLib_energies_obj.find_energy_bin(p.rdata(PIdx::pupt));
+                        NuLib_energies_obj.find_energy_bin(comoving_energy(
+                            lapse * p.rdata(PIdx::pupt), pdir_bar, v_cell));
                 }
                 particle_scattering.energy_bin = energy_bin;
 

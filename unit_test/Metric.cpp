@@ -1,6 +1,7 @@
 //Forward Euler Geodesic equations solver test
 
 #include "../Source/Metric.H"
+#include "../Source/Schwarzschild.H"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -255,7 +256,7 @@ int main() {
     // and returns the tetrad for further checks:
     //  - the legs are orthonormal: eta_dot(E[a], E[b]) = eta_ab
     //  - the fluid is at rest in its own frame: to_comoving(E, u) = (1, 0, 0, 0)
-    //  - from_comoving undoes to_comoving
+    //  - from_frame undoes to_frame
     auto check_tetrad = [&](const amrex::Real vel[3]) {
         const FourVec u = four_velocity(vel);
         const Mat4 E = comoving_tetrad(u);
@@ -273,7 +274,7 @@ int main() {
 
         // the null momentum used above, as an arbitrary test vector
         const FourVec V = {3.0, 2.0, 1.0, 2.0};
-        const FourVec V_back = from_comoving(E, to_comoving(E, V));
+        const FourVec V_back = from_frame(E, to_comoving(E, V));
         for (int mu = 0; mu < 4; ++mu)
             assert(std::abs(V_back[mu] - V[mu]) < tol_tet);
 
@@ -314,4 +315,47 @@ int main() {
     assert(std::abs(E_diag[0][3] - 0.25) < tol_tet);
 
     std::cout << "comoving tetrad tests passed\n";
+
+    // Eulerian tetrad test of Gram-Schmidt with respect to the metric ----
+    // Orthonormal (G(e_a, e_b) = eta_ab), n future-pointing, spatial legs in
+    // the t = const slice (zero t-component)
+    auto check_eulerian = [&](const Mat4& g, const Mat4& E) {
+        for (int a = 0; a < 4; ++a) {
+            for (int b = 0; b < 4; ++b) {
+                const double expected = (a == b) ? eta_ab[a] : 0.0;
+                assert(std::abs(g_dot(g, E[a], E[b]) - expected) < tol_tet);
+            }
+        }
+        assert(E[0][0] > 0.0);
+        for (int a = 1; a < 4; ++a) assert(E[a][0] == 0.0);
+    };
+
+        // Component-wise |A - B| < tol_tet
+    auto assert_close = [&](const FourVec& A, const FourVec& B) {
+        for (int mu = 0; mu < 4; ++mu) assert(std::abs(A[mu] - B[mu]) < tol_tet);
+    };
+
+    // Schwarzschild, BH off the origin. The point sits 1 unit from the BH
+    // along +x (theta = pi/2, phi = 0), and M = 0.18 gives f = 0.64,
+    // sqrt(f) = 0.8. There the spherical mesh axes are r = x, theta = -z,
+    // phi = y, so the static frame components of V are known by hand:
+    //     (sqrt(f) V^t, V^x / sqrt(f), -V^z, V^y)
+    const double M_bh = 0.18;
+    const amrex::RealVect center(0.3, -0.2, 0.1);
+    const amrex::RealVect x_rel(1.0, 0.0, 0.0);
+    const amrex::RealVect x_abs = center + x_rel;
+    const double th = 0.5 * M_PI, ph = 0.0;  // mesh coords (r = 1)
+    const SchwSphericalMetric schw_sph(M_bh, center);
+
+    const FourVec V_test = {3.0, 2.0, -1.0, 0.5};
+    const FourVec V_stat = schw_sph.tetrad_conv(V_test, 1.0, th, ph, x_abs);
+    assert_close(V_stat, {0.8 * 3.0, 2.0 / 0.8, -0.5, -1.0});
+    assert_close(schw_sph.tetrad_conv_inv(V_stat, 1.0, th, ph, x_abs), V_test);
+
+    // The frame itself, built from g alone, has the Eulerian properties
+    const Mat4 g_schw = schw_gmunu_cart(x_rel, M_bh);
+    check_eulerian(g_schw,
+                   eulerian_tetrad(g_schw, schw_sph.tetrad_rotation(1.0, th, ph)));
+    check_eulerian(g_schw, eulerian_tetrad(g_schw, R_id));  // Cartesian mesh
+
 }
