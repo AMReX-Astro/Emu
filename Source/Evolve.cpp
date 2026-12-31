@@ -971,7 +971,7 @@ void interpolate_rhs_from_mesh(FlavoredNeutrinoContainer& neutrinos_rhs,
                             // coordinate-time rate Emu integrates (1 in flat space).
                             return relativistic_factor *
                                    (sarr(i, j, k, idx) -
-                                   
+
                                     sarr(i, j, k,
                                          idx + (GIdx::Fx00_Re - GIdx::N00_Re)) *
                                         phat[0] -
