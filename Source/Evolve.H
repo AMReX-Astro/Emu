@@ -8,6 +8,8 @@
 #include <AMReX_Vector.H>
 #include <FlavoredNeutrinoContainer.H>
 #include "Constants.H"
+#include "Metric.H"
+#include "Schwarzschild.H"
 
 namespace GIdx {
 // x/y/z - direction of flux vector
@@ -63,6 +65,52 @@ extern amrex::Vector<std::string> names;
 
 void Initialize();
 }  // namespace GIdx
+
+// Static observer's unit momentum direction pdir_bar^i = p^ibar / p^0bar, on
+// the legs eulerian_tetrad builds from the mesh axes (Metric.H). Returns the
+// lapse p^0bar / p^t (sqrt(f) near a black hole, 1 if flat).
+// x1, x2, x3: mesh coordinates (pick the mesh rotation).
+// x_cart: absolute Cartesian position in cm (the metric subtracts the BH center).
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE amrex::Real static_frame_pdir(
+    const TestParams* parms, amrex::Real pupt, amrex::Real pupx,
+    amrex::Real pupy, amrex::Real pupz, amrex::Real x1, amrex::Real x2,
+    amrex::Real x3, const amrex::RealVect& x_cart, amrex::Real pdir_bar[3]) {
+    const ActiveSchwMetric metric(
+        parms->bh_mass_cm,
+        amrex::RealVect(parms->bh_center_x, parms->bh_center_y,
+                        parms->bh_center_z));
+    const amrex::Real inv_pupt = 1.0 / pupt;
+    const FourVec p_dir = {1.0, pupx * inv_pupt, pupy * inv_pupt,
+                           pupz * inv_pupt};
+    // p_dir_bar[0] = p^0bar / p^t: the lapse
+    const FourVec p_dir_bar = metric.tetrad_conv(p_dir, x1, x2, x3, x_cart);
+    const amrex::Real inv_lapse = 1.0 / p_dir_bar[0];
+    pdir_bar[0] = p_dir_bar[1] * inv_lapse;
+    pdir_bar[1] = p_dir_bar[2] * inv_lapse;
+    pdir_bar[2] = p_dir_bar[3] * inv_lapse;
+    return p_dir_bar[0];
+}
+
+// Comoving energy p^0hat = -p.u, from the static observer's energy p0_bar and
+// direction pdir_bar, and the fluid 3-velocity v that observer measures (same
+// axes, units of c): p^0hat = gamma p0_bar (1 - v.pdir_bar).
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE amrex::Real comoving_energy(
+    amrex::Real p0_bar, const amrex::Real pdir_bar[3], const amrex::Real v[3]) {
+    const FourVec u_bar = four_velocity(v);
+    const FourVec p_bar = {p0_bar, p0_bar * pdir_bar[0], p0_bar * pdir_bar[1],
+                           p0_bar * pdir_bar[2]};
+    return -eta_dot(u_bar, p_bar);
+}
+
+// Fluid 3-velocity of a particle's home cell; particles in one cell share one
+// comoving frame (accurate to grid resolution).
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE void home_cell_velocity(
+    amrex::Array4<const amrex::Real> const& sarr, const amrex::IntVect& cell,
+    amrex::Real v[3]) {
+    v[0] = sarr(cell, GIdx::vupx);
+    v[1] = sarr(cell, GIdx::vupy);
+    v[2] = sarr(cell, GIdx::vupz);
+}
 
 amrex::Real compute_dt(const amrex::Geometry& geom, const MultiFab& state,
                        const TestParams* parms);
