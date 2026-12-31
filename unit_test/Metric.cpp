@@ -352,6 +352,17 @@ int main() {
     const FourVec V_stat = schw_sph.tetrad_conv(V_test, 1.0, th, ph, x_abs);
     assert_close(V_stat, {0.8 * 3.0, 2.0 / 0.8, -0.5, -1.0});
     assert_close(schw_sph.tetrad_conv_inv(V_stat, 1.0, th, ph, x_abs), V_test);
+    Mat4 eta{};
+    eta[0][0] = -1.0;
+    eta[1][1] = eta[2][2] = eta[3][3] = 1.0;
+    Mat4 R_id{};
+    for (int a = 0; a < 4; ++a) R_id[a][a] = 1.0;
+
+    // Flat, Cartesian mesh: the identity, bit for bit
+    const Mat4 E_flat = eulerian_tetrad(eta, R_id);
+    for (int a = 0; a < 4; ++a)
+        for (int mu = 0; mu < 4; ++mu)
+            assert(E_flat[a][mu] == (a == mu ? 1.0 : 0.0));
 
     // The frame itself, built from g alone, has the Eulerian properties
     const Mat4 g_schw = schw_gmunu_cart(x_rel, M_bh);
