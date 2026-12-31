@@ -1,11 +1,11 @@
 //Forward Euler Geodesic equations solver test
 
 #include "../Source/Metric.H"
-#include "../Source/Schwarzschild.H"
 #include <cassert>
 #include <cmath>
 #include <iostream>
 #include <string>
+#include "../Source/Schwarzschild.H"
 
 void Euler(EParticle& p, Metric& metric, double dt, int steps) {
     // This function time integrates the geodesic equations using forward Euler method.
@@ -330,9 +330,10 @@ int main() {
         for (int a = 1; a < 4; ++a) assert(E[a][0] == 0.0);
     };
 
-        // Component-wise |A - B| < tol_tet
+    // Component-wise |A - B| < tol_tet
     auto assert_close = [&](const FourVec& A, const FourVec& B) {
-        for (int mu = 0; mu < 4; ++mu) assert(std::abs(A[mu] - B[mu]) < tol_tet);
+        for (int mu = 0; mu < 4; ++mu)
+            assert(std::abs(A[mu] - B[mu]) < tol_tet);
     };
 
     // Schwarzschild, BH off the origin. The point sits 1 unit from the BH
@@ -354,8 +355,7 @@ int main() {
 
     // The frame itself, built from g alone, has the Eulerian properties
     const Mat4 g_schw = schw_gmunu_cart(x_rel, M_bh);
-    check_eulerian(g_schw,
-                   eulerian_tetrad(g_schw, schw_sph.tetrad_rotation(1.0, th, ph)));
+    check_eulerian(
+        g_schw, eulerian_tetrad(g_schw, schw_sph.tetrad_rotation(1.0, th, ph)));
     check_eulerian(g_schw, eulerian_tetrad(g_schw, R_id));  // Cartesian mesh
-
 }
