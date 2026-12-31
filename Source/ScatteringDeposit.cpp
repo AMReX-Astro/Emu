@@ -240,10 +240,13 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         const int num_cell_scat_comps = num_cells * n_scat_comps;
         BL_PROFILE_VAR("deposit_scattering_to_mesh_cell::gather",
                        blp_gather_scat);
+        const amrex::Real bh_mass = parms->bh_mass_cm;
+        const amrex::Real bh_cx = parms->bh_center_x;
+        const amrex::Real bh_cy = parms->bh_center_y;
+        const amrex::Real bh_cz = parms->bh_center_z;
         amrex::ParallelFor(num_cell_scat_comps, [=] AMREX_GPU_DEVICE(int task) {
             const int cell_index = task / n_scat_comps;
             const int scat_comp = task - cell_index * n_scat_comps;
-
             const int energy_target = scat_comp / n_scat_per_energy;
             const int flavor_offset =
                 scat_comp - energy_target * n_scat_per_energy;
@@ -270,14 +273,15 @@ void deposit_scattering_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 box_lo.z + (cell_index / (box_len.x * box_len.y));
 
             amrex::Real inv_vol[stencil_width][stencil_width][stencil_width];
-            ActiveMetric metric;
+            const ActiveSchwMetric metric(bh_mass,
+                                          amrex::RealVect(bh_cx, bh_cy, bh_cz));
             for (int sk = 0; sk < stencil_width; ++sk) {
                 for (int sj = 0; sj < stencil_width; ++sj) {
                     for (int si = 0; si < stencil_width; ++si) {
                         amrex::GpuArray<amrex::Real, 3> lo{}, hi{};
                         cell_bounds(home_i + si - 1, home_j + sj - 1,
                                     home_k + sk - 1, p_lo, dxi, lo, hi);
-                        const amrex::Real V_cell = metric.vol(
+                        const amrex::Real V_cell = metric.proper_vol(
                             lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
                         inv_vol[sk][sj][si] = 1.0 / V_cell;
                     }

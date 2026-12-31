@@ -184,7 +184,10 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
     NuLib_energies NuLib_energies_obj(
         (parms->IMFP_method == 2) ? energy_bottom : nullptr,
         (parms->IMFP_method == 2) ? energy_top : nullptr, nulib_ngroup);
-
+    const amrex::Real bh_mass = parms->bh_mass_cm;
+    const amrex::Real bh_cx = parms->bh_center_x;
+    const amrex::Real bh_cy = parms->bh_center_y;
+    const amrex::Real bh_cz = parms->bh_center_z;
     // This path bins by p^t, which equals the comoving energy p0_hat only in
     // flat space with the fluid at rest. Use deposit_method = 1 otherwise.
     if (parms->IMFP_method == 2) {
@@ -306,10 +309,10 @@ static void deposit_to_mesh_atomic(const FlavoredNeutrinoContainer& neutrinos,
                         amrex::GpuArray<amrex::Real, 3> lo{}, hi{};
                         cell_bounds(i, j, k, p_lo, dxi, lo, hi);
 
-                        //calculating cell volume
-                        ActiveMetric m;
-                        const amrex::Real V_cell =
-                            m.vol(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+                        const ActiveSchwMetric metric(
+                            bh_mass, amrex::RealVect(bh_cx, bh_cy, bh_cz));
+                        const amrex::Real V_cell = metric.proper_vol(
+                            lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
 
                         const amrex::Real V_phase_space_cell_with_volume =
                             V_phase_space_cell_without_volume * V_cell;
@@ -661,6 +664,10 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
         // One thread per (cell, grid component), component on the fast axis so
         // that the lanes of a warp are different components of the same cell
         const int num_cell_comps = num_cells * num_grid_comps;
+        const amrex::Real bh_mass = parms->bh_mass_cm;
+        const amrex::Real bh_cx = parms->bh_center_x;
+        const amrex::Real bh_cy = parms->bh_center_y;
+        const amrex::Real bh_cz = parms->bh_center_z;
         amrex::ParallelFor(num_cell_comps, [=] AMREX_GPU_DEVICE(int task) {
             const int cell_index = task / num_grid_comps;
             const int grid_comp = task - cell_index * num_grid_comps;
@@ -684,14 +691,15 @@ static void deposit_to_mesh_cell(const FlavoredNeutrinoContainer& neutrinos,
                 PIdx::N00_Re + nunubar * comps_per_block + flavor_comp;
 
             amrex::Real inv_vol[stencil_width][stencil_width][stencil_width];
-            ActiveMetric metric;
+            const ActiveSchwMetric metric(bh_mass,
+                                          amrex::RealVect(bh_cx, bh_cy, bh_cz));
             for (int sk = 0; sk < stencil_width; ++sk) {
                 for (int sj = 0; sj < stencil_width; ++sj) {
                     for (int si = 0; si < stencil_width; ++si) {
                         amrex::GpuArray<amrex::Real, 3> lo{}, hi{};
                         cell_bounds(home_i + si - 1, home_j + sj - 1,
                                     home_k + sk - 1, p_lo, dxi, lo, hi);
-                        const amrex::Real V_cell = metric.vol(
+                        const amrex::Real V_cell = metric.proper_vol(
                             lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
                         inv_vol[sk][sj][si] = 1.0 / V_cell;
                     }

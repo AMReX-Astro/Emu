@@ -77,6 +77,13 @@ AMREX_GPU_DEVICE AMREX_GPU_HOST inline amrex::Real g_dot(const Mat4& G,
     return s;
 }
 
+// det of the spatial block g = g_ij
+AMREX_GPU_DEVICE AMREX_GPU_HOST inline amrex::Real spatial_det(const Mat4& g) {
+    return g[1][1] * (g[2][2] * g[3][3] - g[2][3] * g[3][2]) -
+           g[1][2] * (g[2][1] * g[3][3] - g[2][3] * g[3][1]) +
+           g[1][3] * (g[2][1] * g[3][2] - g[2][2] * g[3][1]);
+}
+
 // Orthonormal tetrad by modified Gram-Schmidt with choice of inputs:
 //   G:     inner product the components of b are expressed in coordinate metric or eta
 //   b:     trial vectors

@@ -274,9 +274,9 @@ AMREX_GPU_DEVICE AMREX_GPU_HOST inline Mat4 schw_gmunu_cart(
 // caller other than geodesic_rhs sees the base's native behavior.
 // sqrt_g in each Schw*Metric class takes a point in the class's native mesh
 // coordinates (e.g. a cell center) and returns sqrt(-g) in that chart.
-// vol is inherited: the base's exact integral of sqrt(-g) between the cell
-// edges is already the Schwarzschild cell volume, since g_tt g_rr = -1 makes
-// sqrt(-g) equal to its flat-space value in every chart.
+// vol is inherited and is the flat-space cell volume. g_tt g_rr = -1 makes
+// sqrt(-g) = alpha sqrt(gamma) equal its flat value, but the deposits need the
+// spatial proper volume sqrt(gamma) V = V / alpha: use proper_vol for those
 // geodesic_rhs always takes Cartesian p in absolute mesh coordinates: it
 // shifts p by -center (black hole center, set in the constructor) so the
 // black hole sits at the origin, converts p to spherical polar
@@ -366,6 +366,25 @@ class SchwSphericalMetric : public SphericalMetric {
                (x_cart - m_center_).vectorLength() <= 2.0 * m_schw_.mass();
     }
 
+    // Proper volume of a cell: flat vol() times sqrt(det gamma_ij) at the cell
+    // center, from the Cartesian-chart metric (flat value 1). Exactly vol() where flat.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST amrex::Real proper_vol(
+        amrex::Real x1_min, amrex::Real x1_max, amrex::Real x2_min,
+        amrex::Real x2_max, amrex::Real x3_min, amrex::Real x3_max) const {
+        const amrex::Real v =
+            vol(x1_min, x1_max, x2_min, x2_max, x3_min, x3_max);
+        // cell center (r, theta, phi) -> Cartesian
+        const amrex::Real r = 0.5 * (x1_min + x1_max);
+        const amrex::Real th = 0.5 * (x2_min + x2_max);
+        const amrex::Real ph = 0.5 * (x3_min + x3_max);
+        const amrex::RealVect x_cart(r * std::sin(th) * std::cos(ph),
+                                     r * std::sin(th) * std::sin(ph),
+                                     r * std::cos(th));
+        if (flat_at(x_cart)) return v;
+        const Mat4 g = schw_gmunu_cart(x_cart - m_center_, m_schw_.mass());
+        return v * std::sqrt(spatial_det(g));
+    }
+
    private:
     Schwarzschild m_schw_;
     amrex::RealVect m_center_;  // black hole center, Cartesian (cm)
@@ -431,6 +450,7 @@ class SchwCartesianMetric : public CartesianMetric {
         const Mat4 g = schw_gmunu_cart(x_cart - m_center_, m_schw_.mass());
         return to_frame(g, eulerian_tetrad(g, tetrad_rotation(x1, x2, x3)), V);
     }
+
     AMREX_GPU_DEVICE AMREX_GPU_HOST FourVec tetrad_conv_inv(
         const FourVec& Vhat, amrex::Real x1, amrex::Real x2, amrex::Real x3,
         const amrex::RealVect& x_cart) const override {
@@ -446,6 +466,22 @@ class SchwCartesianMetric : public CartesianMetric {
         const amrex::RealVect& x_cart) const {
         return m_schw_.mass() == 0.0 ||
                (x_cart - m_center_).vectorLength() <= 2.0 * m_schw_.mass();
+    }
+
+    // Proper volume of a cell: flat vol() times sqrt(det gamma_ij) at the cell
+    // center, from the Cartesian-chart metric (flat value 1). Exactly vol() where flat.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST amrex::Real proper_vol(
+        amrex::Real x1_min, amrex::Real x1_max, amrex::Real x2_min,
+        amrex::Real x2_max, amrex::Real x3_min, amrex::Real x3_max) const {
+        const amrex::Real v =
+            vol(x1_min, x1_max, x2_min, x2_max, x3_min, x3_max);
+        // cell center is already Cartesian
+        const amrex::RealVect x_cart(0.5 * (x1_min + x1_max),
+                                     0.5 * (x2_min + x2_max),
+                                     0.5 * (x3_min + x3_max));
+        if (flat_at(x_cart)) return v;
+        const Mat4 g = schw_gmunu_cart(x_cart - m_center_, m_schw_.mass());
+        return v * std::sqrt(spatial_det(g));
     }
 
    private:
@@ -535,6 +571,23 @@ class SchwCylindricalMetric : public CylindricalMetric {
         const amrex::RealVect& x_cart) const {
         return m_schw_.mass() == 0.0 ||
                (x_cart - m_center_).vectorLength() <= 2.0 * m_schw_.mass();
+    }
+
+    // Proper volume of a cell: flat vol() times sqrt(det gamma_ij) at the cell
+    // center, from the Cartesian-chart metric (flat value 1). Exactly vol() where flat.
+    AMREX_GPU_DEVICE AMREX_GPU_HOST amrex::Real proper_vol(
+        amrex::Real x1_min, amrex::Real x1_max, amrex::Real x2_min,
+        amrex::Real x2_max, amrex::Real x3_min, amrex::Real x3_max) const {
+        const amrex::Real v =
+            vol(x1_min, x1_max, x2_min, x2_max, x3_min, x3_max);
+        // cell center (rho, phi, z) -> Cartesian
+        const amrex::Real rho = 0.5 * (x1_min + x1_max);
+        const amrex::Real ph = 0.5 * (x2_min + x2_max);
+        const amrex::RealVect x_cart(rho * std::cos(ph), rho * std::sin(ph),
+                                     0.5 * (x3_min + x3_max));
+        if (flat_at(x_cart)) return v;
+        const Mat4 g = schw_gmunu_cart(x_cart - m_center_, m_schw_.mass());
+        return v * std::sqrt(spatial_det(g));
     }
 
    private:
